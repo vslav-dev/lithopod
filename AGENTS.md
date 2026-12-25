@@ -10,6 +10,8 @@ Tech demo in the browser: a small diggable planet and a six-legged walking robot
 - Browser tests run after the others, one file at a time: two Chromes at once hang on a busy graphics card
 - `SHOTS=<existing dir> npx vitest run e2e` — also saves pictures of the scenes
 
+A push to `main` tests `src`, builds and publishes the demo to GitHub Pages: `.github/workflows/pages.yml`.
+
 After every change: lint with 0 findings, types, tests.
 
 ## Layers
