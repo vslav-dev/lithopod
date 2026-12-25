@@ -5,7 +5,7 @@ import { LIGHT_SPAN, skyAt } from './daylight';
 import { chunkKey } from './grid';
 import { TICK } from './ground';
 import { Mirror } from './mirror';
-import type { Growth } from './scatter';
+import { type Growth, Thing } from './scatter';
 import { chunkOf, type News, World } from './world';
 
 const SEED = 1;
@@ -106,10 +106,10 @@ describe('the news of the world', () => {
   });
 
   test('a shaft lets light in and what stood there is gone', () => {
-    // A thing with solid ground below, not over a cave.
+    // Grass with solid ground below, not over a cave.
     const [key, growth] = [...reader.growths]
       .flatMap(([chunk, growths]) => growths.map((one) => [chunk, one] as const))
-      .find(([, { at }]) => at.distanceTo(home) < 40 && [4, 7, 10].every((depth) => skyAt(reader.light!, down(at, depth)) === 0))!;
+      .find(([, { thing, at }]) => thing === Thing.Tuft && at.distanceTo(home) < 40 && [4, 7, 10].every((depth) => skyAt(reader.light!, down(at, depth)) === 0))!;
     const spot = growth.at.clone();
     const deep = down(spot, 7);
     for (let i = 0; i < 100; i++) {
@@ -141,7 +141,9 @@ test('a saved world is the same after loading: ground, picture and light', () =>
   const home = makeHome(world);
   const reader = new Reader(world).settle(home);
   for (let i = 0; i < 60; i++) reader.read(world.tick({ robot: home, drill: down(home, i / 10), pour: null }));
-  for (let t = 0; t < 10; t += TICK) reader.read(world.tick({ robot: home, drill: null, pour: null }));
+  // The copy would go on from where the rock still moves.
+  for (let t = 0; t < 30 && (t < 1 || world.ground.slide.restless > 0); t += TICK) reader.read(world.tick({ robot: home, drill: null, pour: null }));
+  expect(world.ground.slide.restless).toBe(0);
   const saved = world.planet.takeUnsaved();
   expect(saved.size).toBeGreaterThan(0);
 

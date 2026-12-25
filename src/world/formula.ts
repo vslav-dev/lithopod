@@ -1,19 +1,24 @@
 import { MathUtils, Vector3 } from 'three';
 import { Rock } from '@/config/rocks';
 import { Block, uniform } from './block';
-import { type Ball, Caves, distanceTo, type Region, REGION, type Terrain } from './caves';
+import { Caves, type Region, REGION, SKIN, type Terrain } from './caves';
 import { CHUNK, FULL } from './grid';
 import { fractal, type Noise } from './noise';
 import { seeded } from './random';
+import { ball, edgeOf, type Rod } from './shapes';
 
 const { clamp, smoothstep } = MathUtils;
 
 /** Grows by one whenever the same number gives another planet: saves of older formulas do not fit any more. */
-export const FORMULA = 1;
+export const FORMULA = 2;
 /** Depth of the turf, m. */
 const TURF = 1.6;
 /** Coarser cells than this, m, hide the caves. */
 const CAVES_UP_TO = 2;
+/** Thickness of the rock around a bowl of sand, m. */
+const DAM = 3;
+/** Two holes closer to each other than this melt into one, m. */
+const SOFT = 2.5;
 
 /** Shape of the ground in one direction from the centre. */
 export interface Column {
@@ -29,6 +34,9 @@ export interface Column {
 
 /** Height of the untouched ground above a place, m from the centre; `r` is the place's own distance from it. */
 export type Heights = (x: number, y: number, z: number, r: number) => number;
+
+/** The nearer of two walls, rounded where they meet: paper-thin rock between two holes would leave crumbs in the air. */
+const blend = (a: number, b: number): number => Math.min(a, b) - Math.max(0, SOFT - Math.abs(a - b)) ** 2 / (4 * SOFT);
 
 /** The untouched planet: computes any piece of it from the seed alone. */
 export class Formula implements Terrain {
@@ -262,50 +270,77 @@ export class Formula implements Terrain {
 
   /** Cuts caves into a block and puts crystals and sand into its rock. */
   private hide(plain: Block, x0: number, y0: number, z0: number, side: number, size: number, centre: Vector3, regions: Region[]): Block {
-    const reach = (side * size * Math.sqrt(3)) / 2 + 3;
-    const touches = ({ at, radius }: Ball): boolean => at.distanceTo(centre) < reach + radius;
-    const hollows = regions.flatMap((region) => region.hollows.filter((hollow) => distanceTo(hollow, centre.x, centre.y, centre.z) < reach + hollow.radius));
-    const crystals = regions.flatMap((region) => region.crystals.filter(touches));
-    const pockets = regions.flatMap((region) => region.pockets.filter(touches));
+    const reach = (side * size * Math.sqrt(3)) / 2 + SKIN;
+    const touches = (one: Rod): boolean => edgeOf(one, centre.x, centre.y, centre.z) < reach + Math.abs(one.end - one.radius);
+    const pick = (what: 'hollows' | 'ribs' | 'crystals' | 'pockets'): Rod[] => regions.flatMap((region) => region[what].filter(touches));
+    const [hollows, crystals, pockets] = [pick('hollows'), pick('crystals'), pick('pockets')];
     if (hollows.length + crystals.length + pockets.length === 0) return plain;
 
     const block = plain.copy();
     const { solid, rock, loose, grain } = block;
-    // How far every cell is from the nearest hollow; only cells near one are looked at.
-    const edges = new Float32Array(side ** 3).fill(Infinity);
-    const near = (low: Vector3, high: Vector3, visit: (i: number, x: number, y: number, z: number) => void): void => {
+    /** Calls back for the cells closer to a rod than `margin`, with their distance to its side and to the planet's centre. */
+    const near = (one: Rod, margin: number, visit: (i: number, edge: number, r: number) => void): void => {
+      const wide = Math.max(one.radius, one.end) + margin;
+      const low = one.from.clone().min(one.to).subScalar(wide);
+      const high = one.from.clone().max(one.to).addScalar(wide);
       const first = [low.x - x0, low.y - y0, low.z - z0].map((c) => Math.max(0, Math.floor(c / size)));
       const last = [high.x - x0, high.y - y0, high.z - z0].map((c) => Math.min(side - 1, Math.floor(c / size)));
       for (let k = first[2]; k <= last[2]; k++) {
         for (let j = first[1]; j <= last[1]; j++) {
-          for (let h = first[0]; h <= last[0]; h++) visit(h + side * (j + side * k), x0 + (h + 0.5) * size, y0 + (j + 0.5) * size, z0 + (k + 0.5) * size);
+          for (let h = first[0]; h <= last[0]; h++) {
+            const x = x0 + (h + 0.5) * size;
+            const y = y0 + (j + 0.5) * size;
+            const z = z0 + (k + 0.5) * size;
+            const edge = edgeOf(one, x, y, z);
+            if (edge < margin) visit(h + side * (j + side * k), edge, Math.sqrt(x * x + y * y + z * z));
+          }
         }
       }
     };
+    // How far every cell is from the nearest hollow, how deep it is in a rib, and how much of it is below the sand.
+    const edges = new Float32Array(side ** 3).fill(Infinity);
+    const held = new Float32Array(side ** 3).fill(-Infinity);
+    const sand = new Uint8Array(side ** 3);
     for (const hollow of hollows) {
-      const { from, to, radius } = hollow;
-      near(from.clone().min(to).subScalar(radius + 4), from.clone().max(to).addScalar(radius + 4), (i, x, y, z) => {
-        edges[i] = Math.min(edges[i], distanceTo(hollow, x, y, z) - radius);
+      near(hollow, SKIN, (i, edge) => {
+        edges[i] = blend(edges[i], edge);
+      });
+    }
+    for (const { at, radius, level } of regions.flatMap(({ bowls }) => bowls)) {
+      near(ball(at, radius), DAM, (i, edge, r) => {
+        if (r > level + size / 2) return;
+        // Below the sand only the hall itself counts: no passage may let the sand out.
+        edges[i] = edge;
+        sand[i] = Math.round(clamp(0.5 + (level - r) / size, 0, 1) * FULL);
+      });
+    }
+    for (const rib of pick('ribs')) {
+      near(rib, 1, (i, edge) => {
+        held[i] = Math.max(held[i], -edge);
       });
     }
     this.each(x0, y0, z0, side, size, (i, x, y, z) => {
       const edge = edges[i];
-      if (edge >= 4) return;
+      if (edge >= SKIN) return;
       // Loose earth would hang over an open cave.
       if (grain[i] === Rock.Dirt) block.put(i, loose[i], Rock.Soil, 0, 0);
-      if (solid[i] === 0 || edge >= 3) return;
-      const left = Math.min(solid[i], Math.round(clamp(0.5 + (edge + this.rough(x * 0.19, y * 0.19, z * 0.19) * 1.3) / size, 0, 1) * FULL));
-      if (left < solid[i]) block.put(i, left, rock[i], loose[i], grain[i]);
+      if (solid[i] === 0 || edge >= DAM) return;
+      const uneven = this.rough(x * 0.19, y * 0.19, z * 0.19);
+      const wall = Math.max(edge + uneven * 1.3, held[i] + uneven * 0.3);
+      const left = Math.min(solid[i], Math.round(clamp(0.5 + wall / size, 0, 1) * FULL));
+      if (left === solid[i]) return;
+      if (solid[i] === FULL && sand[i] > left) block.put(i, left, rock[i], sand[i] - left, Rock.Sand);
+      else block.put(i, left, rock[i], loose[i], grain[i]);
     });
-    const fillBall = ({ at, radius }: Ball, put: (i: number) => void): void =>
-      near(at.clone().subScalar(radius), at.clone().addScalar(radius), (i, x, y, z) => {
-        if (rock[i] === Rock.Stone && (x - at.x) ** 2 + (y - at.y) ** 2 + (z - at.z) ** 2 < radius ** 2) put(i);
+    for (const crystal of crystals) {
+      near(crystal, 0, (i) => {
+        if (rock[i] === Rock.Stone) block.put(i, solid[i], Rock.Crystal, loose[i], grain[i]);
       });
-    for (const crystal of crystals) fillBall(crystal, (i) => block.put(i, solid[i], Rock.Crystal, loose[i], grain[i]));
+    }
     // Sand stays closed in: where a cave comes near, the pocket is left out.
     for (const pocket of pockets) {
-      fillBall(pocket, (i) => {
-        if (solid[i] === FULL && edges[i] >= 4) block.put(i, 0, 0, FULL, Rock.Sand);
+      near(pocket, 0, (i) => {
+        if (rock[i] === Rock.Stone && solid[i] === FULL && edges[i] >= SKIN) block.put(i, 0, 0, FULL, Rock.Sand);
       });
     }
     return block;

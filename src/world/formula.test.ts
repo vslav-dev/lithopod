@@ -6,7 +6,7 @@ import { Formula, FORMULA } from './formula';
 import { Ground } from './ground';
 import { CELLS, CHUNK } from './grid';
 import { Planet } from './planet';
-import { rest } from './testing';
+import { freeSpot, isWay, rest } from './testing';
 
 const scatter = (i: number): Vector3 => new Vector3(Math.sin(i * 1.1), Math.sin(i * 2.7 + 1), Math.sin(i * 3.9 + 2)).normalize();
 
@@ -64,27 +64,10 @@ describe.each([[1, 440], [2, 440], [3, 1500], [1, 4400], [2, 4400], [5, 4400]])(
     expect(planet.rockAt(new Vector3(1, 1, 1))).toBe(Rock.Core);
   });
 
-  test('the robot fits all the way from a room to the mouth of the cave', () => {
-    const room = formula.caves.near(entrance!, 60).find(({ mouth }) => mouth?.equals(entrance!))!.hollows[0].from;
-    const sides = [1, -1].flatMap((s) => [new Vector3(s, 0, 0), new Vector3(0, s, 0), new Vector3(0, 0, s)]);
-    const fits = (p: Vector3): boolean => !planet.isGround(p) && sides.every((side) => !planet.isGround(p.clone().addScaledVector(side, HULL)));
-    const name = (p: Vector3): string => p.toArray().join();
-    const from = room.clone().round();
-    const seen = new Set([name(from)]);
-    const queue = [from];
-    let isFound = false;
-    for (const at of queue) {
-      isFound ||= at.distanceTo(entrance!) < 4;
-      if (isFound || queue.length > 60_000) break;
-      for (const side of sides) {
-        const next = at.clone().add(side);
-        // Only the way inside counts.
-        if (seen.has(name(next)) || next.length() > formula.topAt(next.clone().normalize()) || !fits(next)) continue;
-        seen.add(name(next));
-        queue.push(next);
-      }
-    }
-    expect(isFound).toBe(true);
+  test('the robot fits all the way from a hall to the mouth of the cave', () => {
+    const { hall } = formula.caves.near(entrance!, 60).find(({ mouth }) => mouth?.equals(entrance!))!;
+    const isInside = (at: Vector3): boolean => at.length() < formula.topAt(at.clone().normalize()) && at.distanceTo(hall!.at) < 90;
+    expect(isWay(planet, HULL, freeSpot(planet, hall!, HULL), (at) => at.distanceTo(entrance!) < 4, isInside)).toBe(true);
   });
 
   test('dunes near the start stay at rest when they are woken', () => {
@@ -92,7 +75,7 @@ describe.each([[1, 440], [2, 440], [3, 1500], [1, 4400], [2, 4400], [5, 4400]])(
     const { radius: r } = formula;
     let woken = 0;
     let longest = 0;
-    for (let i = 0; i < 4000 && woken < 200; i++) {
+    for (let i = 0; i < 20_000 && woken < 200; i++) {
       const d = start.clone().addScaledVector(scatter(i), 420 / r).normalize();
       if (formula.column(d.x, d.y, d.z).desert < 0.95) continue;
       const top = d.multiplyScalar(formula.topAt(d)).floor();
@@ -111,7 +94,7 @@ describe.each([[1, 440], [2, 440], [3, 1500], [1, 4400], [2, 4400], [5, 4400]])(
  * was not meant, or `FORMULA` has to grow by one and this list gets its new fingerprint.
  */
 test('the same version of the formula always makes the same ground', () => {
-  const FINGERPRINTS: Record<number, string> = { 1: 'b6ed41fa' };
+  const FINGERPRINTS: Record<number, string> = { 1: 'b6ed41fa', 2: '77713c77' };
   let hash = 0x811c9dc5;
   const mix = (value: number): void => {
     hash = Math.imul(hash ^ value, 0x01000193) >>> 0;

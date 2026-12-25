@@ -103,7 +103,6 @@ function groundMaterial(skylight: Skylight, detail: Data3DTexture, brush: Terrai
       soilColor: color(Rock.Soil),
       turfColor: color(Rock.Turf),
       stoneColor: color(Rock.Stone),
-      crystalColor: color(Rock.Crystal),
       brushCentre: brush.centre,
       brushRadius: brush.radius,
     });
@@ -128,7 +127,7 @@ function groundMaterial(skylight: Skylight, detail: Data3DTexture, brush: Terrai
       'common',
       `
       uniform mediump sampler3D detail;
-      uniform vec3 sandColor, soilColor, turfColor, stoneColor, crystalColor, brushCentre;
+      uniform vec3 sandColor, soilColor, turfColor, stoneColor, brushCentre;
       uniform float brushRadius;
       varying vec4 vRocks;
       varying vec4 vTraits;
@@ -195,6 +194,7 @@ function groundMaterial(skylight: Skylight, detail: Data3DTexture, brush: Terrai
         crack *= 1.0 - distant;
         vec3 stone = stoneColor * mix(vec3(0.60, 0.58, 0.66), vec3(1.12, 0.98, 0.88), band) * (0.5 + 0.7 * fine.r + 0.3 * (grit.r - 0.5));
         stone *= 1.0 - 0.45 * crack;
+        vec3 crystalColor = crystalTint(vPlace);
         float facet = abs(fract(fine.r * 5.0 + dot(vPattern, vec3(45.0, 83.0, 58.0)) / ${REPEAT.toFixed(1)}) * 2.0 - 1.0);
 
         diffuseColor.rgb = sand * share.x + soil * share.y + turf * share.z + stone * share.w

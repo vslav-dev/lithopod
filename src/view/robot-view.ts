@@ -83,8 +83,9 @@ export class RobotView {
     this.eye.emissiveIntensity = 4 + work * (3 + 2 * Math.sin(time * 40));
 
     this.lamp.position.copy(this.turret.position).addScaledVector(up, 0.25).addScaledVector(barrel, 0.8);
-    // The lamp dims itself on near ground, otherwise a wall in front of the robot would be plain white.
-    const reach = Math.min(14, this.lamp.position.distanceTo(aim));
+    // The lamp dims itself on near ground, otherwise a wall in front of the robot would be plain white;
+    // across a big hall it shines brighter, otherwise nobody would see how big it is.
+    const reach = Math.min(28, this.lamp.position.distanceTo(aim));
     const power = (6 + 1.5 * reach ** 1.7) * (2.6 - 1.6 * sky);
     this.fill.intensity += (3 * (1 - sky) - this.fill.intensity) * (1 - Math.exp(-3 * dt));
     this.lamp.intensity += (power - this.lamp.intensity) * (1 - Math.exp(-5 * dt));

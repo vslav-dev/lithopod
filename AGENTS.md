@@ -1,6 +1,6 @@
 # Lithopod
 
-Tech demo in the browser: a big diggable planet and a six-legged walking robot. TypeScript + three.js + Vite. Design and decisions: `plans/01-lithopod.design-doc.md` (robot, rocks), `plans/02-big-planet.design-doc.md` (planet, saving, threads).
+Tech demo in the browser: a big diggable planet and a six-legged walking robot. TypeScript + three.js + Vite. Design and decisions: `plans/01-lithopod.design-doc.md` (robot, rocks), `plans/02-big-planet.design-doc.md` (planet, saving, threads), `plans/03-caves.design-doc.md` (caves).
 
 ## Commands
 
@@ -14,6 +14,8 @@ A push to `main` tests `src`, builds and publishes to GitHub Pages: `.github/wor
 
 After every change: lint with 0 findings, types, tests.
 
+Version: any change, new features included, bumps only the patch. Minor and major go up only when the owner asks.
+
 ## Frozen demos
 
 `demos/<version>` is a finished demo kept as a separate project: own code, dependencies and checks. The root never imports from it, and changes in the root never touch it.
@@ -26,7 +28,8 @@ After every change: lint with 0 findings, types, tests.
 
 - `src/config` — the rock table and the numbers behind the sliders in the menu
 - `src/world` — the planet: a formula plus the player's changes, in chunks of 16³ cells of 1 m
-  - `formula.ts` — any piece of the planet from its seed and radius; `caves.ts` — rooms and passages by regions; `scatter.ts` — stones and grass
+  - `formula.ts` — any piece of the planet from its seed and radius; `scatter.ts` — stones, grass and crystals
+  - `caves.ts` — halls and passages by regions; `halls.ts` — the table of halls; `shapes.ts` — the simple forms they are made of
   - `grid.ts` — numbering of cells and chunks; `block.ts` — cells of one piece and their packed form, which is the save: only what differs from the formula
   - `planet.ts` — chunks around the robot, loaded from the formula or the save, copied on the first change
   - `field.ts` — sampling, rays and normals, all the robot knows about the ground; `mirror.ts` — the same on the page's side of the thread
@@ -39,7 +42,7 @@ After every change: lint with 0 findings, types, tests.
   - `gait.ts` — where and when the feet step: two tripods, hanging, fidgeting
   - `leg.ts` — the pose of five segments between the hull and a foot
   - `body.ts` — springs that give the hull weight; only for the eye, collisions use `robot.position`
-- `src/view` — three.js: ground material, robot model, camera, debris, props, sky, stage; `hologram.ts` — the map in the corner, drawn from the same triangles as the ground
+- `src/view` — three.js: ground material, robot model, camera, debris, props, sky, stage; `hologram.ts` — the map in the corner, drawn from the same triangles as the ground; `crystal.ts` — the colour of crystal by place, for code and shaders
 - `src/app` — frame loop, input, sound, HUD
   - `world-worker.ts` — the world in its own thread; `link.ts` — the page's end of the line; `protocol.ts` — the messages
   - `storage.ts` — saves in IndexedDB; `address.ts` — which planet to open; `settings.ts` — sliders and the way the map turns in Local Storage
@@ -49,6 +52,7 @@ After every change: lint with 0 findings, types, tests.
 
 - Units: metres and seconds. The planet's centre is the origin, "up" is away from it; there is no global up axis.
 - A new rock is a row in `src/config/rocks.ts` plus its slot in `surface.ts` and its colours in `view/terrain.ts`.
+- A new hall is a row in `HALLS` in `world/halls.ts`: what is cut out, what rock is put back, where the crystals are. Nothing of a region may reach farther than `REACH`.
 - `Planet.set` marks chunks for redrawing and saving. Writing to a block directly is only for the formula.
 - Solid rock only wears away: it never grows and keeps the kind the formula gave it. The save relies on it. Whatever is added is loose.
 - The menu stops the game: no frames, no orders, no sound. Whatever has to show up behind it asks for one drawing, `Game.refresh`.

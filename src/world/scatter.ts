@@ -5,6 +5,7 @@ import type { Formula } from './formula';
 import { CHUNK, chunkKey, chunkPlace } from './grid';
 import { Planet } from './planet';
 import { type Random, seeded } from './random';
+import { edgeOf } from './shapes';
 
 export const Thing = { Stone: 0, Tuft: 1, Shard: 2 } as const;
 export type Thing = (typeof Thing)[keyof typeof Thing];
@@ -21,6 +22,7 @@ export interface Growth {
 /** Places to try in a chunk; those that miss it or fall on another rock stay empty. */
 const STONES = 16;
 const TUFTS = 32;
+/** The same for a lump of crystal; bigger ones get more. */
 const SHARDS = 9;
 /** How deep a thing is rooted, m. */
 const ROOT = 0.3;
@@ -86,11 +88,19 @@ export class Scatter {
       }
     }
     for (const { crystals } of formula.caves.near(centre, reach)) {
-      for (const { at, radius } of crystals) {
-        if (at.distanceTo(centre) > reach + radius + 1) continue;
-        // The same rays for every chunk that shares the lump.
-        const random = seeded(hash(formula.seed + 4, ...(at.clone().multiplyScalar(8).round().toArray())));
-        for (let i = 0; i < SHARDS; i++) plant(Thing.Shard, [Rock.Crystal], at.clone().addScaledVector(direction(random), radius + 1.5), at, random());
+      for (const crystal of crystals) {
+        const { from, to, radius } = crystal;
+        if (edgeOf(crystal, centre.x, centre.y, centre.z) > reach + 1) continue;
+        // The same rays for every chunk that shares the crystal.
+        const random = seeded(hash(formula.seed + 4, ...(from.clone().multiplyScalar(8).round().toArray())));
+        const shards = SHARDS * Math.max(1, Math.round((radius / 4) ** 2 + from.distanceTo(to) / 8));
+        for (let i = 0; i < shards; i++) {
+          const inside = from.clone().lerp(to, random());
+          const outside = inside.clone().addScaledVector(direction(random), radius + 1.5);
+          // A lump in a wall is seen from outside, a geode from inside.
+          const [eye, end] = untouched.isGround(outside) ? [inside, outside] : [outside, inside];
+          plant(Thing.Shard, [Rock.Crystal], eye, end, random());
+        }
       }
     }
     return growths;

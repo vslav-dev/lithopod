@@ -17,6 +17,7 @@ import {
 import { Rock, ROCKS } from '@/config/rocks';
 import { tuning } from '@/config/tuning';
 import type { Field } from '@/world/field';
+import { crystalColor } from './crystal';
 import { type Skylight, skylit } from './skylit';
 
 const CHIPS = 420;
@@ -42,6 +43,7 @@ interface Puff {
 }
 
 const HIDDEN = new Matrix4().makeScale(0, 0, 0);
+const colorOf = (rock: Rock, at: Vector3): Color => (rock === Rock.Crystal ? crystalColor(at) : new Color(ROCKS[rock].color));
 
 /** Stone chips that bounce on the real ground and dust that hangs in the air. */
 export class Debris {
@@ -84,14 +86,14 @@ export class Debris {
     chip.spin.copy(scatter(12));
     chip.size = 0.03 + 0.07 * Math.random() ** 2;
     chip.life = 1.5 + Math.random() * 2;
-    this.mesh.setColorAt(i, new Color(ROCKS[rock].color).multiplyScalar(0.7 + 0.5 * Math.random()));
+    this.mesh.setColorAt(i, colorOf(rock, at).multiplyScalar(0.7 + 0.5 * Math.random()));
     this.mesh.instanceColor!.needsUpdate = true;
   }
 
   /** Raises a puff of dust. */
   puff(at: Vector3, normal: Vector3, rock: Rock, size: number, strength: number): void {
     const speed = normal.clone().multiplyScalar(0.5 + Math.random()).add(scatter(0.6));
-    const color = new Color(ROCKS[rock].color).lerp(new Color(0xffffff), 0.15);
+    const color = colorOf(rock, at).lerp(new Color(0xffffff), 0.15);
     this.blow(at.clone().add(scatter(size * 0.4)), speed, color, size * (0.7 + 0.6 * Math.random()), size * 0.9, 0.9 + Math.random() * 1.3, strength);
   }
 

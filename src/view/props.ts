@@ -1,7 +1,6 @@
 import {
   BufferAttribute,
   type BufferGeometry,
-  Color,
   ConeGeometry,
   CylinderGeometry,
   Group,
@@ -17,7 +16,7 @@ import { Rock } from '@/config/rocks';
 import { seeded } from '@/world/random';
 import { type Growth, Thing } from '@/world/scatter';
 import type { Debris } from './debris';
-import { type Skylight, skylit } from './skylit';
+import { insertAfter, type Skylight, skylit } from './skylit';
 
 const UP = new Vector3(0, 1, 0);
 const HIDDEN = new Matrix4().makeScale(0, 0, 0);
@@ -45,9 +44,17 @@ export class Props {
     skylight: Skylight,
     private readonly debris: Debris,
   ) {
-    const material = (color: number, options: object = {}): MeshStandardMaterial =>
-      skylit(new MeshStandardMaterial({ color, roughness: 0.9, flatShading: true, ...options }), skylight, 'props');
-    const crystal = material(0x49d8cc, { emissive: new Color(0x2fd6c6), emissiveIntensity: 0.35, roughness: 0.25 });
+    const material = (color: number): MeshStandardMaterial =>
+      skylit(new MeshStandardMaterial({ color, roughness: 0.9, flatShading: true }), skylight, 'props');
+    const crystal = skylit(new MeshStandardMaterial({ roughness: 0.25, flatShading: true }), skylight, 'crystal', (shader) => {
+      shader.fragmentShader = insertAfter(shader.fragmentShader, 'color_fragment', 'diffuseColor.rgb = crystalTint(vPlace) * 0.55;');
+      // Facets that look aside shine brighter, otherwise a crystal among crystals would be flat.
+      shader.fragmentShader = insertAfter(
+        shader.fragmentShader,
+        'emissivemap_fragment',
+        'totalEmissiveRadiance += crystalTint(vPlace) * (0.08 + 0.7 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 2.0));',
+      );
+    });
     this.kinds = {
       [Thing.Stone]: this.kind(new IcosahedronGeometry(1, 0), material(0x8a8a92), Rock.Stone, 4000, (random) => {
         const size = 0.08 + 0.34 * random() ** 4;

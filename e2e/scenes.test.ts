@@ -1,6 +1,7 @@
 import type { Page } from 'playwright-core';
 import { expect, test } from 'vitest';
 import { Rock } from '@/config/rocks';
+import { HallKind } from '@/world/halls';
 import { open, play, ready, shot } from './browser';
 
 /** Puts the robot on the nearest place where the ground is made of the given rock. */
@@ -137,23 +138,37 @@ test.concurrent('night side: starlight and the lamp', async () => {
   await page.close();
 });
 
-test.concurrent('cave: dark, with crystals', async () => {
+/** Puts the robot on the floor of the nearest hall of a kind. */
+async function goToHall(page: Page, kind: HallKind): Promise<void> {
+  await page.evaluate((wanted) => {
+    const { formula } = window.game;
+    const { start, radius, caves } = formula;
+    const from = start.clone().multiplyScalar(radius - 60);
+    const halls = caves.near(from, 250).flatMap(({ hall }) => (hall?.kind === wanted ? hall : []));
+    const [hall] = halls.sort((a, b) => a.at.distanceTo(from) - b.at.distanceTo(from));
+    window.game.goTo(hall.spot(0, 0, hall.size * hall.info.doors[0]), hall.side(0));
+  }, kind);
+  await ready(page);
+}
+
+const { Grotto, Dome, Gallery, Rift, Well, Geode, Needles, Hourglass } = HallKind;
+
+// Two pages at once share the halls.
+test.concurrent.each([[[Grotto, Dome, Gallery, Rift]], [[Well, Geode, Needles, Hourglass]]])('caves: %s', async (kinds) => {
   const { page, errors } = await open('4400-1');
   await play(page);
-  await page.evaluate(() => {
-    const { formula, robot } = window.game;
-    const { entrance, caves } = formula;
-    const region = caves.near(entrance!, 60).find(({ mouth }) => mouth?.equals(entrance!))!;
-    const room = region.hollows[0].from;
-    window.game.goTo(room, robot.forward.clone());
-  });
-  await ready(page);
-  await page.waitForTimeout(1800);
-  await shot(page, '40-cave');
-  await look(page, 700, 0);
-  await page.waitForTimeout(500);
-  await shot(page, '41-cave-back');
-  expect(await page.evaluate(() => window.game.formula.topAt(window.game.robot.position.clone().normalize()) - window.game.robot.position.length())).toBeGreaterThan(10);
+  await page.evaluate(() => window.game.camera.zoom(500));
+  for (const kind of kinds) {
+    await goToHall(page, kind);
+    await page.waitForFunction(() => window.game.robot.support > 0.9);
+    await page.waitForTimeout(1500);
+    await shot(page, `40-${kind}`);
+    await look(page, 900, -320);
+    await page.waitForTimeout(700);
+    await shot(page, `41-${kind}-aside`);
+    const under = await page.evaluate(() => window.game.formula.topAt(window.game.robot.position.clone().normalize()) - window.game.robot.position.length());
+    expect(under).toBeGreaterThan(10);
+  }
   expect(errors).toEqual([]);
   await page.close();
 });
