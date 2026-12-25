@@ -1,13 +1,13 @@
 # Lithopod
 
-Tech demo in the browser: a small diggable planet and a six-legged walking robot. TypeScript + three.js + Vite. Design and decisions: `plans/01-lithopod.design-doc.md`.
+Tech demo in the browser: a big diggable planet and a six-legged walking robot. TypeScript + three.js + Vite. Design and decisions: `plans/01-lithopod.design-doc.md` (robot, rocks), `plans/02-big-planet.design-doc.md` (planet, saving, threads).
 
 ## Commands
 
 - `npm start` — dev server on port 4217 (runs the game: only when the owner asks)
 - `npm run lint`, `npm run typecheck`, `npm run build`
 - `npm test` — all tests; `npx vitest run src/world`, `src/robot`, `e2e` for a part
-- Browser tests run after the others, one file at a time: two Chromes at once hang on a busy graphics card
+- Browser tests run after the others, one file and two pages at a time: two Chromes at once hang on a busy graphics card, six big planets run out of memory
 - `SHOTS=<existing dir> npx vitest run e2e` — also saves pictures of the scenes
 
 A push to `main` tests `src`, builds and publishes to GitHub Pages: `.github/workflows/pages.yml`. The root project goes to `/lithopod/`, a frozen demo to `/lithopod/<version>/`.
@@ -25,24 +25,35 @@ After every change: lint with 0 findings, types, tests.
 `config ← world ← robot ← view ← app`. A layer imports only from the ones before it; `world` and `robot` never touch the browser (ESLint checks this), so tests dig and walk in Node.
 
 - `src/config` — the rock table and the numbers behind the sliders in the menu
-- `src/world` — the grid and everything that changes it
-  - `planet.ts` — the grid: a solid and a loose volume in every cell, sampling, rays, normals
+- `src/world` — the planet: a formula plus the player's changes, in chunks of 16³ cells of 1 m
+  - `formula.ts` — any piece of the planet from its seed and radius; `caves.ts` — rooms and passages by regions; `scatter.ts` — stones and grass
+  - `grid.ts` — numbering of cells and chunks; `block.ts` — cells of one piece and their packed form, which is the save: only what differs from the formula
+  - `planet.ts` — chunks around the robot, loaded from the formula or the save, copied on the first change
+  - `field.ts` — sampling, rays and normals, all the robot knows about the ground; `mirror.ts` — the same on the page's side of the thread
   - `ground.ts` — the only entry for changes: drill, pour, tick
-  - `slide.ts` — loose rock flows, soil crumbles; `islands.ts` — cut-off rock falls
-  - `surface.ts` — triangles of one chunk; `daylight.ts` — sky and crystal light on a coarse grid
-  - `generate.ts` — regions, caves, crystals, sand pockets, starting place
+  - `slide.ts` — loose rock flows near the robot; `islands.ts` — cut-off rock falls
+  - `rings.ts` — which pieces to draw and how fine; `surface.ts` — triangles of one piece; `daylight.ts` — sky and crystal light around the robot
+  - `world.ts` — one tick: orders in, news out
 - `src/robot` — the walker
-  - `robot.ts` — the hull: support, turning, pushing off the ground
+  - `robot.ts` — the hull: support, turning, pushing off the ground, side thrusters in the air
   - `gait.ts` — where and when the feet step: two tripods, hanging, fidgeting
   - `leg.ts` — the pose of five segments between the hull and a foot
   - `body.ts` — springs that give the hull weight; only for the eye, collisions use `robot.position`
-- `src/view` — three.js: ground material, robot model, camera, debris, props, sky, stage
+- `src/view` — three.js: ground material, robot model, camera, debris, props, sky, stage; `hologram.ts` — the map in the corner, drawn from the same triangles as the ground
 - `src/app` — frame loop, input, sound, HUD
+  - `world-worker.ts` — the world in its own thread; `link.ts` — the page's end of the line; `protocol.ts` — the messages
+  - `storage.ts` — saves in IndexedDB; `address.ts` — which planet to open; `settings.ts` — sliders and the way the map turns in Local Storage
+  - `input.ts` — keys, mouse, menu or play; `icons.ts` — pictures of the loads; `compass.ts` — coordinates counted from the start
 
 ## Rules
 
 - Units: metres and seconds. The planet's centre is the origin, "up" is away from it; there is no global up axis.
 - A new rock is a row in `src/config/rocks.ts` plus its slot in `surface.ts` and its colours in `view/terrain.ts`.
-- `Planet.set` marks chunks for redrawing. Writing to the arrays directly is only for the generator.
+- `Planet.set` marks chunks for redrawing and saving. Writing to a block directly is only for the formula.
+- Solid rock only wears away: it never grows and keeps the kind the formula gave it. The save relies on it. Whatever is added is loose.
+- The menu stops the game: no frames, no orders, no sound. Whatever has to show up behind it asks for one drawing, `Game.refresh`.
+- The page never changes the ground: it sends orders and gets news. Cells and triangles of a chunk arrive in the same message, so feet match the picture.
+- Nothing may depend on the size of the planet: memory, a tick and a frame cost the same at 440 m and 4.4 km.
+- `FORMULA` in `formula.ts` goes up when the formula changes: saves hold differences from it. A test compares its fingerprint.
 - Rock volume is conserved: `slide.ts` only moves it, the drill returns what it took.
 - UI text is Russian, code and comments are English.

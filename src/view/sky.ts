@@ -17,9 +17,12 @@ import {
 } from 'three';
 import { seeded } from '@/world/random';
 
+/** Distance to the stars in the sky's own units. */
 const FAR = 900;
+/** The sky is this much bigger than its units: even the far side of the biggest planet stays in front of it. */
+const SCALE = 20;
 /** Half of the area around the robot that gets sharp shadows, m. */
-const SHADED = 42;
+const SHADED = 64;
 
 /** Stars, the sun and a big neighbour that helps to tell directions apart. */
 export class Sky {
@@ -28,13 +31,14 @@ export class Sky {
 
   constructor(private readonly sun: Vector3) {
     this.group.add(stars(), this.disc(), giant(sun));
+    this.group.scale.setScalar(SCALE);
     const { shadow } = this.light;
     this.light.castShadow = true;
     shadow.mapSize.set(2048, 2048);
     shadow.camera.left = shadow.camera.bottom = -SHADED;
     shadow.camera.right = shadow.camera.top = SHADED;
     shadow.camera.near = 1;
-    shadow.camera.far = 240;
+    shadow.camera.far = 260;
     shadow.bias = -0.0008;
     shadow.normalBias = 0.35;
   }

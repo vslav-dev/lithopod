@@ -1,5 +1,4 @@
 import { Data3DTexture, DataUtils, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGFormat } from 'three';
-import { LIGHT_SIZE } from '@/world/daylight';
 import { seeded } from '@/world/random';
 
 const SIDE = 64;
@@ -48,14 +47,3 @@ function addNoise(sum: Float32Array, period: number, weight: number, random: () 
     }
   }
 }
-
-/** The daylight grid as a texture: sky in red, crystal glow in green. */
-export function daylightTexture(data: Uint8Array): Data3DTexture {
-  const texture = new Data3DTexture(data, LIGHT_SIZE, LIGHT_SIZE, LIGHT_SIZE);
-  texture.format = RGFormat;
-  texture.minFilter = texture.magFilter = LinearFilter;
-  texture.unpackAlignment = 1;
-  texture.needsUpdate = true;
-  return texture;
-}
-

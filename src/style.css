@@ -1,3 +1,12 @@
+:root {
+  color-scheme: dark;
+  /* One light for everything written over the picture, the same as in the map. */
+  --light: #8fdcff;
+  --line: #3fa9f5;
+  --text: #d6efff;
+  --glass: #051224d9;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -6,7 +15,7 @@ body {
   margin: 0;
   overflow: hidden;
   background: #05060a;
-  color: #e9e4da;
+  color: var(--text);
   font: 14px/1.45 system-ui, sans-serif;
   user-select: none;
 }
@@ -26,7 +35,7 @@ body {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  text-shadow: 0 1px 3px #000a;
+  text-shadow: 0 0 8px #0b4a86, 0 1px 3px #000c;
 }
 
 .loading {
@@ -34,7 +43,21 @@ body {
   inset: 0;
   display: grid;
   place-content: center;
+  background: #05060a;
+  color: var(--light);
   font-size: 18px;
+  letter-spacing: 0.08em;
+}
+
+.trouble {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  max-width: 80%;
+  padding: 8px 14px;
+  border-radius: 9px;
+  background: #7a2318;
+  transform: translateX(-50%);
 }
 
 .aim,
@@ -50,22 +73,9 @@ body {
   width: 8px;
   height: 8px;
   margin: -4px;
-  border: 2px solid #ffc27a;
+  border: 2px solid var(--light);
   border-radius: 50%;
-}
-
-.aim p {
-  position: absolute;
-  top: -10px;
-  left: calc(var(--ring) + 14px);
-  margin: 0;
-  white-space: nowrap;
-  font-size: 13px;
-}
-
-.aim span {
-  margin-left: 8px;
-  opacity: 0.75;
+  box-shadow: 0 0 8px var(--line);
 }
 
 .aim.off {
@@ -73,68 +83,135 @@ body {
 }
 
 .cave {
-  color: #7fe9ff;
+  color: var(--light);
   font-size: 13px;
   white-space: nowrap;
 }
 
-.state {
+.scope {
   position: absolute;
-  left: 24px;
-  bottom: 22px;
-  min-width: 190px;
+  top: 18px;
+  right: 18px;
+  width: clamp(190px, 32vh, 340px);
+  text-align: center;
 }
 
-.state h2 {
-  margin: 0 0 6px;
-  font-size: 15px;
-  font-weight: 600;
+.map {
+  aspect-ratio: 1;
 }
 
-.state div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  opacity: 0.7;
-}
-
-.state div.next {
-  opacity: 1;
-}
-
-.state i {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-}
-
-.state b {
-  margin-left: auto;
-  font-weight: 500;
+.place {
+  margin-top: 8px;
   font-variant-numeric: tabular-nums;
 }
 
-.keys {
-  position: absolute;
-  right: 24px;
-  bottom: 22px;
-  display: grid;
-  gap: 3px;
+.place h2 {
+  margin: 0;
+  color: var(--light);
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.place b {
+  color: #fff;
+  font-weight: 600;
+}
+
+.place p {
+  margin: 1px 0 0;
   font-size: 13px;
-  opacity: 0.85;
+  opacity: 0.8;
+}
+
+.mode p {
+  margin: 8px 0 0;
+  font-size: 13px;
+  animation: fade 3.5s forwards;
+}
+
+@keyframes fade {
+  70% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+.cargo {
+  position: absolute;
+  bottom: 20px;
+  left: 22px;
+  display: flex;
+  gap: 10px;
+}
+
+.cargo div {
+  display: grid;
+  justify-items: center;
+  width: 78px;
+  text-align: center;
+  opacity: 0.8;
+}
+
+.cargo .next {
+  opacity: 1;
+}
+
+.cargo svg {
+  width: 64px;
+  margin-bottom: 6px;
+  /* Filled like a flask, with a bright line on top. */
+  background: linear-gradient(to top, #1a6fc0d9, #2f97ead9 var(--level), var(--light) var(--level) calc(var(--level) + 2%), var(--glass) calc(var(--level) + 2%));
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+
+.cargo polygon {
+  fill: var(--rock);
+  stroke: var(--light);
+  stroke-width: 0.8;
+  stroke-linejoin: round;
+}
+
+.cargo .light {
+  fill: color-mix(in srgb, var(--rock) 62%, #e8f8ff);
+}
+
+.cargo .dark {
+  fill: color-mix(in srgb, var(--rock) 58%, #06182e);
+}
+
+.cargo .frame {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+.cargo .next .frame {
+  stroke: var(--light);
+  stroke-width: 3.5;
+}
+
+.cargo b {
+  color: #fff;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cargo span {
+  font-size: 11px;
+  line-height: 1.2;
 }
 
 kbd {
   display: inline-block;
   min-width: 68px;
   margin-right: 10px;
-  color: #ffc27a;
+  color: var(--light);
   font: inherit;
   font-weight: 600;
-}
-
-.keys kbd {
-  text-align: right;
 }
 
 .menu {
@@ -142,33 +219,43 @@ kbd {
   inset: 0;
   display: flex;
   flex-wrap: wrap;
-  place-content: center;
+  /* Safe: a menu taller than the window starts at its top and scrolls. */
+  place-content: safe center;
   gap: 24px;
   overflow: auto;
   padding: 24px;
-  background: #05060a8c;
+  background: radial-gradient(#04101f8c, #02060ccc);
   pointer-events: auto;
 }
 
 .menu section {
-  width: 400px;
+  width: 368px;
   padding: 24px 28px;
-  border: 1px solid #ffffff1c;
+  border: 1px solid #3fa9f580;
   border-radius: 14px;
-  background: #0d1018e8;
+  /* The rim glows inwards, as the rim of the map does. */
+  background: var(--glass);
+  box-shadow: inset 0 0 44px #1f7fd04d, 0 0 26px #1f7fd033;
+}
+
+.menu section:first-child {
+  width: 460px;
 }
 
 .menu h1 {
   margin: 0;
+  color: #fff;
   font-size: 30px;
-  letter-spacing: 0.02em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
 
 .menu h3 {
   margin: 20px 0 8px;
-  color: #ffc27a;
+  color: var(--light);
   font-size: 13px;
   font-weight: 600;
+  letter-spacing: 0.04em;
 }
 
 .menu section > h3:first-child {
@@ -190,30 +277,31 @@ kbd {
 }
 
 .menu button {
-  padding: 9px 16px;
-  border: 1px solid #ffffff2e;
+  padding: 9px 14px;
+  border: 1px solid #3fa9f573;
   border-radius: 9px;
-  background: #ffffff12;
+  background: #2a8fe024;
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
 
 .menu button:hover {
-  background: #ffffff24;
+  background: #2a8fe052;
+  box-shadow: 0 0 14px #2a8fe066;
 }
 
 .menu .play {
   width: 100%;
-  border-color: #e2752a;
-  background: #e2752a;
+  border-color: var(--light);
+  background: linear-gradient(#3fa9f5, #1d6fbd);
   color: #fff;
   font-size: 17px;
   font-weight: 600;
 }
 
 .menu .play:hover {
-  background: #f08638;
+  background: linear-gradient(#5cbcff, #2580d4);
 }
 
 .knobs {
@@ -227,7 +315,7 @@ kbd {
 }
 
 .knobs output {
-  color: #ffc27a;
+  color: var(--light);
   font-variant-numeric: tabular-nums;
 }
 
@@ -235,11 +323,22 @@ kbd {
   grid-column: 1 / -1;
   width: 100%;
   margin: 2px 0 0;
-  accent-color: #e2752a;
+  accent-color: var(--line);
 }
 
 .row {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
-  margin-top: 20px;
+  margin-top: 12px;
+}
+
+.menu .now {
+  border-color: var(--light);
+  background: #2a8fe066;
+}
+
+.menu .sure {
+  border-color: #d8503a;
+  background: #7a2318;
 }

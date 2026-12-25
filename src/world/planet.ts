@@ -1,145 +1,173 @@
-import { Vector3 } from 'three';
-import { Rock } from '@/config/rocks';
+import type { Vector3 } from 'three';
+import { type Block, pack, unpack } from './block';
+import { Field } from './field';
+import { CELLS, CHUNK, chunkKey, chunkPlace, indexAt, keyAt } from './grid';
 
-export const SIZE = 224;
-/** Cell edge, m. */
-export const CELL = 0.5;
-export const CHUNK = 16;
-export const CHUNKS = SIZE / CHUNK;
-export const FULL = 255;
-export const HALF = 128;
-export const ROW = SIZE;
-export const LAYER = SIZE * SIZE;
-const MIDDLE = (SIZE - 1) / 2;
-/** Cells this close to the edge of the grid are never written. */
-const MARGIN = 3;
+/** Changed chunks are sorted into cubes of 2³ × 2³ × 2³ chunks, so that nobody has to look through all of them. */
+const AREA = 3;
 
-export const indexOf = (x: number, y: number, z: number): number => x + y * ROW + z * LAYER;
-export const cellX = (i: number): number => i % ROW;
-export const cellY = (i: number): number => Math.floor(i / ROW) % SIZE;
-export const cellZ = (i: number): number => Math.floor(i / LAYER);
-/** World position of a cell centre along one axis; the planet's centre is the origin. */
-export const toWorld = (c: number): number => (c - MIDDLE) * CELL;
-export const toCell = (w: number): number => w / CELL + MIDDLE;
+/** Where untouched ground comes from. */
+export interface Source {
+  /** The block may be shared by many places, so nobody writes to it. */
+  chunk(cx: number, cy: number, cz: number): Block;
+}
+
+/** A piece of the planet in memory. */
+export class Chunk {
+  /** Lowest corner, cells. */
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  /** Marks that keep a cell from being listed as awake twice. */
+  readonly listed = new Uint8Array(CELLS);
+
+  constructor(
+    readonly key: number,
+    /** What the formula put here. The same block as long as nothing changed. */
+    readonly plain: Block,
+    public block = plain,
+    /** Loose cells that may have to move. */
+    public awake: number[] = [],
+  ) {
+    [this.x, this.y, this.z] = chunkPlace(key).map((c) => c * CHUNK);
+    for (const i of awake) this.listed[i] = 1;
+  }
+}
 
 /**
- * The planet as a grid of volumes. A cell holds two of them: `solid` stays where it is, `loose` flows.
- * Together they are `fill`, and the ground surface is where the interpolated fill crosses one half.
+ * The planet is a formula plus what the player changed. Chunks appear when somebody looks at them; an untouched one is
+ * forgotten when it is far away, of a changed one only the changes are kept. They are also the saved game.
  */
-export class Planet {
-  readonly solid = new Uint8Array(SIZE ** 3);
-  readonly loose = new Uint8Array(SIZE ** 3);
-  readonly fill = new Uint8Array(SIZE ** 3);
-  /** What the solid part is made of. */
-  readonly rock = new Uint8Array(SIZE ** 3);
-  /** What the loose part is made of. */
-  readonly grain = new Uint8Array(SIZE ** 3);
+export class Planet extends Field {
   /** Chunks whose surface may have changed since the view last looked. */
   readonly dirty = new Set<number>();
+  /** Changed chunks that the saved game does not have yet. */
+  readonly unsaved = new Set<number>();
+  /** Loaded chunks where rock may have to move. */
+  readonly restless = new Set<Chunk>();
+  private readonly chunks = new Map<number, Chunk>();
+  private readonly packed: Map<number, Uint8Array>;
+  private readonly changed = new Set<number>();
+  /** The same keys by areas. */
+  private readonly areas = new Map<number, number[]>();
 
-  set(i: number, solid: number, loose: number): void {
-    this.solid[i] = solid;
-    this.loose[i] = loose;
-    this.fill[i] = solid + loose;
-    this.touch(cellX(i), cellY(i), cellZ(i));
+  constructor(
+    readonly source: Source,
+    saved = new Map<number, Uint8Array>(),
+  ) {
+    super();
+    this.packed = saved;
+    for (const key of saved.keys()) this.remember(key);
   }
 
-  /** Adds loose rock to a cell. The bigger share names the mix. */
-  addLoose(i: number, amount: number, grain: number): void {
-    if (amount >= this.loose[i]) this.grain[i] = grain;
-    this.set(i, this.solid[i], this.loose[i] + amount);
+  /** Keys of all chunks that differ from the formula. */
+  get touched(): ReadonlySet<number> {
+    return this.changed;
   }
 
-  isInside(x: number, y: number, z: number): boolean {
-    const last = SIZE - 1 - MARGIN;
-    return x >= MARGIN && y >= MARGIN && z >= MARGIN && x <= last && y <= last && z <= last;
+  get loaded(): Iterable<Chunk> {
+    return this.chunks.values();
   }
 
-  /** Interpolated fill at a world point, 0…1. */
-  sample(px: number, py: number, pz: number): number {
-    const x = px / CELL + MIDDLE;
-    const y = py / CELL + MIDDLE;
-    const z = pz / CELL + MIDDLE;
-    if (!this.isInside(x, y, z)) return 0;
-    const cx = Math.floor(x);
-    const cy = Math.floor(y);
-    const cz = Math.floor(z);
-    const u = x - cx;
-    const v = y - cy;
-    const w = z - cz;
-    const i = indexOf(cx, cy, cz);
-    const f = this.fill;
-    const near = (f[i] * (1 - u) + f[i + 1] * u) * (1 - v) + (f[i + ROW] * (1 - u) + f[i + ROW + 1] * u) * v;
-    const j = i + LAYER;
-    const far = (f[j] * (1 - u) + f[j + 1] * u) * (1 - v) + (f[j + ROW] * (1 - u) + f[j + ROW + 1] * u) * v;
-    return (near * (1 - w) + far * w) / FULL;
-  }
-
-  isGround(point: Vector3): boolean {
-    return this.sample(point.x, point.y, point.z) >= 0.5;
-  }
-
-  /** Unit normal out of the ground at a world point. */
-  normal({ x, y, z }: Vector3, out: Vector3): Vector3 {
-    const e = CELL;
-    out.set(
-      this.sample(x - e, y, z) - this.sample(x + e, y, z),
-      this.sample(x, y - e, z) - this.sample(x, y + e, z),
-      this.sample(x, y, z - e) - this.sample(x, y, z + e),
-    );
-    return out.lengthSq() > 1e-8 ? out.normalize() : out.set(x, y, z).normalize();
-  }
-
-  /** Walks a straight line and returns the share of it before the ground, or null when nothing is hit. */
-  cast(from: Vector3, to: Vector3): number | null {
-    const steps = Math.max(1, Math.ceil(from.distanceTo(to) / (CELL * 0.5)));
-    const at = (t: number): number =>
-      this.sample(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, from.z + (to.z - from.z) * t);
-    for (let step = 0; step <= steps; step++) {
-      if (at(step / steps) < 0.5) continue;
-      if (step === 0) return 0;
-      let free = (step - 1) / steps;
-      let hit = step / steps;
-      for (let i = 0; i < 6; i++) {
-        const middle = (free + hit) / 2;
-        if (at(middle) < 0.5) free = middle;
-        else hit = middle;
+  chunk(key: number): Chunk {
+    let chunk = this.chunks.get(key);
+    if (!chunk) {
+      const plain = this.source.chunk(...chunkPlace(key));
+      const saved = this.packed.get(key);
+      if (saved) {
+        const { block, awake } = unpack(saved, plain);
+        chunk = new Chunk(key, plain, block, awake);
+        if (awake.length > 0) this.restless.add(chunk);
+      } else {
+        chunk = new Chunk(key, plain);
       }
-      return hit;
+      this.chunks.set(key, chunk);
     }
-    return null;
+    return chunk;
   }
 
-  /** The rock that forms the surface near a world point. */
-  rockAt({ x, y, z }: Vector3): Rock {
-    const cx = Math.floor(toCell(x));
-    const cy = Math.floor(toCell(y));
-    const cz = Math.floor(toCell(z));
-    if (!this.isInside(cx, cy, cz)) return Rock.None;
-    let best = 0;
-    let found: number = Rock.None;
-    for (let corner = 0; corner < 8; corner++) {
-      const i = indexOf(cx + (corner & 1), cy + ((corner >> 1) & 1), cz + (corner >> 2));
-      if (this.solid[i] > best) {
-        best = this.solid[i];
-        found = this.rock[i];
-      }
-      if (this.loose[i] > best) {
-        best = this.loose[i];
-        found = this.grain[i];
-      }
+  protected find(key: number): Block {
+    return this.chunk(key).block;
+  }
+
+  /** Solid rock keeps its kind and never grows: the save relies on it. */
+  set(x: number, y: number, z: number, solid: number, loose: number, grain: number): void {
+    const key = keyAt(x, y, z);
+    const chunk = this.chunk(key);
+    if (chunk.block === chunk.plain) {
+      // The formula hands out one block for all plain places.
+      chunk.block = chunk.plain.copy();
+      this.forget();
+      this.remember(key);
     }
-    return found as Rock;
+    this.unsaved.add(key);
+    const i = indexAt(x, y, z);
+    chunk.block.put(i, solid, chunk.plain.rock[i], loose, grain);
+    this.touch(x, y, z, key);
+  }
+
+  /** Changes only the loose part of a cell. The bigger share names the mix. */
+  addLoose(x: number, y: number, z: number, amount: number, grain: number): void {
+    const { solid, loose, grain: old } = this.chunk(keyAt(x, y, z)).block;
+    const i = indexAt(x, y, z);
+    this.set(x, y, z, solid[i], loose[i] + amount, amount >= loose[i] ? grain : old[i]);
+  }
+
+  /** The saved form of a changed chunk as it is now. */
+  changes(key: number): Uint8Array {
+    const chunk = this.chunks.get(key);
+    return chunk ? pack(chunk.block, chunk.plain, chunk.awake) : this.packed.get(key)!;
+  }
+
+  /** Keys of the changed chunks in a cube, whose lowest corner is given in metres. */
+  changedIn(corner: number[], side: number): number[] {
+    const first = corner.map((c) => Math.floor(c / CHUNK));
+    const last = corner.map((c) => Math.ceil((c + side) / CHUNK) - 1);
+    const [x, y, z] = first.map((c) => c >> AREA);
+    const [u, v, w] = last.map((c) => c >> AREA);
+    const near: number[] = [];
+    for (let k = z; k <= w; k++) for (let j = y; j <= v; j++) for (let i = x; i <= u; i++) near.push(...(this.areas.get(chunkKey(i, j, k)) ?? []));
+    return near.filter((key) => chunkPlace(key).every((c, axis) => c >= first[axis] && c <= last[axis]));
+  }
+
+  /** Forgets chunks farther than this from a place. Returns how many are left. */
+  evict(centre: Vector3, distance: number): number {
+    for (const [key, chunk] of this.chunks) {
+      const half = CHUNK / 2;
+      const away = Math.hypot(chunk.x + half - centre.x, chunk.y + half - centre.y, chunk.z + half - centre.z);
+      if (away <= distance) continue;
+      if (chunk.block !== chunk.plain) this.packed.set(key, this.changes(key));
+      this.restless.delete(chunk);
+      this.chunks.delete(key);
+    }
+    this.forget();
+    return this.chunks.size;
+  }
+
+  /** Packs what the saved game does not have yet. */
+  takeUnsaved(): Map<number, Uint8Array> {
+    const taken = new Map<number, Uint8Array>();
+    for (const key of this.unsaved) taken.set(key, this.changes(key));
+    this.unsaved.clear();
+    return taken;
+  }
+
+  private remember(key: number): void {
+    const [x, y, z] = chunkPlace(key).map((c) => c >> AREA);
+    const area = chunkKey(x, y, z);
+    if (!this.areas.has(area)) this.areas.set(area, []);
+    this.areas.get(area)!.push(key);
+    this.changed.add(key);
   }
 
   /** A cell shapes the surface up to two cells away, so chunks on the other side of a border change too. */
-  private touch(x: number, y: number, z: number): void {
-    const reach = 2;
-    for (let cz = Math.floor((z - reach) / CHUNK); cz <= Math.floor((z + reach) / CHUNK); cz++) {
-      for (let cy = Math.floor((y - reach) / CHUNK); cy <= Math.floor((y + reach) / CHUNK); cy++) {
-        for (let cx = Math.floor((x - reach) / CHUNK); cx <= Math.floor((x + reach) / CHUNK); cx++) {
-          this.dirty.add(cx + CHUNKS * (cy + CHUNKS * cz));
-        }
+  private touch(x: number, y: number, z: number, key: number): void {
+    const [h, j, k] = [x & 15, y & 15, z & 15];
+    this.dirty.add(key);
+    if (h > 1 && h < 14 && j > 1 && j < 14 && k > 1 && k < 14) return;
+    for (let cz = (z - 2) >> 4; cz <= (z + 2) >> 4; cz++) {
+      for (let cy = (y - 2) >> 4; cy <= (y + 2) >> 4; cy++) {
+        for (let cx = (x - 2) >> 4; cx <= (x + 2) >> 4; cx++) this.dirty.add(chunkKey(cx, cy, cz));
       }
     }
   }

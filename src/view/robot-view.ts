@@ -1,12 +1,15 @@
 import {
+  AdditiveBlending,
   BoxGeometry,
   type BufferGeometry,
   Color,
+  ConeGeometry,
   CylinderGeometry,
   Group,
   LatheGeometry,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   PointLight,
   Quaternion,
@@ -21,6 +24,9 @@ import { LegView } from './leg-view';
 import { type Skylight, skylit } from './skylit';
 
 const FORWARD = new Vector3(0, 0, 1);
+const UP = new Vector3(0, 1, 0);
+/** Directions of the four side thrusters in the hull: right, left, back and ahead. */
+const NOZZLES = [new Vector3(1, 0, 0), new Vector3(-1, 0, 0), new Vector3(0, 0, 1), new Vector3(0, 0, -1)];
 
 /** The walker: a hull with one eye, a turret with the drill, and six legs that follow the simulated joints. */
 export class RobotView {
@@ -29,6 +35,7 @@ export class RobotView {
   readonly muzzle = new Vector3();
   private readonly hull = new Group();
   private readonly turret = new Group();
+  private readonly jets: Mesh<ConeGeometry, MeshBasicMaterial>[] = [];
   private readonly legs: LegView[];
   private readonly lamp = new SpotLight(0xffe6c0, 0, 48, 0.68, 0.8, 1.7);
   private readonly fill = new PointLight(0xbfd4ff, 0, 12, 1.4);
@@ -47,6 +54,7 @@ export class RobotView {
 
     this.buildHull(shell, dark, accent);
     this.buildTurret(shell, dark);
+    this.buildNozzles(dark);
     const painted = metal(0xffffff, 0.52, 0.25);
     painted.vertexColors = true;
     this.legs = robot.legs.map(() => new LegView(this.group, painted));
@@ -84,6 +92,26 @@ export class RobotView {
     this.fill.position.copy(position).addScaledVector(up, 1.9).addScaledVector(forward, -0.6);
 
     this.legs.forEach((view, i) => view.update(legs[i]));
+    this.showJets();
+  }
+
+  /** Thrusters that fire now: where the gas comes out and where it goes, in world space. */
+  get exhausts(): { at: Vector3; way: Vector3 }[] {
+    return this.jets
+      .filter(({ visible }) => visible)
+      .map(({ parent }) => ({ at: parent!.getWorldPosition(new Vector3()), way: UP.clone().applyQuaternion(parent!.getWorldQuaternion(new Quaternion())) }));
+  }
+
+  /** The nozzles that look away from the push breathe fire, each as much as it helps. */
+  private showJets(): void {
+    const push = this.robot.thrust.clone().applyQuaternion(this.hull.quaternion.clone().invert());
+    const strongest = Math.max(1, push.length());
+    this.hull.updateMatrixWorld();
+    this.jets.forEach((jet, i) => {
+      const share = -push.dot(NOZZLES[i]) / strongest;
+      jet.visible = share > 0.25;
+      jet.scale.set(1, share * (0.7 + 0.5 * Math.random()), 1);
+    });
   }
 
   private add(parent: Group, geometry: BufferGeometry, material: MeshStandardMaterial): Mesh {
@@ -112,6 +140,21 @@ export class RobotView {
     mast.rotation.x = 0.2;
     const tip = this.add(this.hull, new SphereGeometry(0.035, 6, 5), this.eye);
     tip.position.set(0.24, 1.17, 0.635);
+  }
+
+  private buildNozzles(dark: MeshStandardMaterial): void {
+    const glow = new MeshBasicMaterial({ color: 0x9fd8ff, blending: AdditiveBlending, transparent: true, depthWrite: false });
+    glow.color.multiplyScalar(1.6);
+    for (const way of NOZZLES) {
+      const nozzle = this.add(this.hull, new CylinderGeometry(0.075, 0.045, 0.13, 8), dark);
+      nozzle.position.copy(way).multiplyScalar(0.62).setY(0.2);
+      nozzle.quaternion.setFromUnitVectors(UP, way);
+      // The wide end sits in the nozzle, the tip points away.
+      const jet = new Mesh(new ConeGeometry(0.06, 0.7, 8, 1, true).translate(0, 0.38, 0), glow);
+      jet.visible = false;
+      nozzle.add(jet);
+      this.jets.push(jet);
+    }
   }
 
   private buildTurret(shell: MeshStandardMaterial, dark: MeshStandardMaterial): void {

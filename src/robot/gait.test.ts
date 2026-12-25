@@ -1,20 +1,16 @@
 import { Vector3 } from 'three';
 import { beforeEach, expect, test } from 'vitest';
-import { Rock } from '@/config/rocks';
 import { tuning } from '@/config/tuning';
-import { cellX, cellY, cellZ, Planet, toWorld } from '@/world/planet';
+import { Planet } from '@/world/planet';
+import { ball as ballOf } from '@/world/testing';
 import { type Drive, Robot } from './robot';
 
 const DT = 1 / 60;
-const RADIUS = 44;
+/** The smallest planet the game takes. */
+const RADIUS = 100;
 
 /** A smooth stone ball: nothing but the gait decides how the robot moves here. */
-const ball = new Planet();
-for (let i = 0; i < ball.fill.length; i++) {
-  const distance = Math.hypot(toWorld(cellX(i)), toWorld(cellY(i)), toWorld(cellZ(i)));
-  ball.rock[i] = Rock.Stone;
-  ball.set(i, Math.round(255 * Math.min(1, Math.max(0, RADIUS - distance + 0.5))), 0);
-}
+const ball = new Planet(ballOf(RADIUS));
 
 let robot: Robot;
 let drive: Drive;
@@ -81,7 +77,16 @@ test('joints move smoothly', () => {
 
 test('a quick turn back leaves every foot on its own side', () => {
   drive.look.negate();
-  run(2.5);
+  let fastest = 0;
+  let old = 0;
+  run(3, () => {
+    fastest = Math.max(fastest, Math.abs(robot.turning));
+    // The hull has weight: its turn neither starts nor stops at once.
+    expect(Math.abs(robot.turning - old)).toBeLessThan(0.3);
+    old = robot.turning;
+  });
+  expect(fastest).toBeGreaterThan(tuning.turn * 0.9);
+  expect(fastest).toBeLessThanOrEqual(tuning.turn);
   expect(robot.forward.dot(drive.look)).toBeGreaterThan(0.95);
   for (const { azimuth, foot, planted } of robot.legs) {
     const side = foot.clone().sub(robot.position).normalize();

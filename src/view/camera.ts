@@ -1,7 +1,7 @@
 import { MathUtils, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { tuning } from '@/config/tuning';
 import type { Robot } from '@/robot/robot';
-import type { Planet } from '@/world/planet';
+import type { Field } from '@/world/field';
 
 const { clamp } = MathUtils;
 /** How high above the hull the camera looks, m. */
@@ -9,7 +9,7 @@ const RAISE = 2.2;
 
 /** Third-person camera whose idea of "up" follows the ground the robot stands on. */
 export class CameraRig {
-  readonly camera = new PerspectiveCamera(62, 1, 0.1, 2000);
+  readonly camera = new PerspectiveCamera(62, 1, 0.15, 20_000);
   /** Where the driver looks. */
   readonly look = new Vector3(0, 0, 1);
   /** The point the camera turns around. */
@@ -22,12 +22,19 @@ export class CameraRig {
   private shake = 0;
 
   constructor(
-    private readonly planet: Planet,
+    private readonly planet: Field,
     private readonly robot: Robot,
   ) {
+    this.reset();
+  }
+
+  /** Stands behind the robot that was just put somewhere. */
+  reset(): void {
+    const { robot } = this;
     this.up.copy(robot.position).normalize();
     this.heading.copy(robot.forward);
     this.pivot.copy(robot.position).addScaledVector(this.up, RAISE);
+    this.pitch = -0.22;
     this.aim();
   }
 
@@ -35,6 +42,11 @@ export class CameraRig {
     const scale = 0.0022 * tuning.mouse;
     this.heading.applyAxisAngle(this.up, -dx * scale);
     this.pitch = clamp(this.pitch - dy * scale, -1.5, 1.35);
+  }
+
+  /** Up on the screen. */
+  get top(): Vector3 {
+    return this.up.clone().projectOnPlane(this.look).normalize();
   }
 
   zoom(delta: number): void {

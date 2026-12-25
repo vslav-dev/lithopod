@@ -1,7 +1,7 @@
 import { MathUtils, Vector3 } from 'three';
 import { type Rock, ROCKS } from '@/config/rocks';
 import { tuning } from '@/config/tuning';
-import type { Planet } from '@/world/planet';
+import type { Field } from '@/world/field';
 import { type Foothold, type Frame, type Leg, newLeg, outward, REACH } from './leg';
 
 const { clamp, degToRad, smoothstep } = MathUtils;
@@ -55,7 +55,7 @@ export class Gait {
   private boredom = 0;
   private fidgets = 0;
 
-  constructor(private readonly planet: Planet) {}
+  constructor(private readonly planet: Field) {}
 
   /** Hangs the legs under a hull that was just put somewhere. */
   reset(frame: Frame): void {

@@ -1,7 +1,7 @@
 import { MathUtils, Vector3 } from 'three';
 import { ROCKS } from '@/config/rocks';
 import { tuning } from '@/config/tuning';
-import type { Planet } from '@/world/planet';
+import type { Field } from '@/world/field';
 import { Body } from './body';
 import { BELOW, type Footfall, Gait, type Motion } from './gait';
 import { type Foothold, type Leg, poseLeg } from './leg';
@@ -12,8 +12,8 @@ const { clamp, lerp } = MathUtils;
 export const HULL = 0.72;
 /** This many well-placed feet carry the whole weight: fewer than a tripod has. */
 const ENOUGH = 2.4;
-/** The hull turns after the driver's look no faster than this, rad/s. */
-const FASTEST_TURN = 5;
+/** The hull speeds up its turn no faster than this, rad/s². */
+const TURN_PUSH = 14;
 
 /** A hull that runs into something moves up or down by this much to pass, m, or this fast where it hangs on walls, m/s. */
 const DODGE = 0.9;
@@ -55,6 +55,8 @@ export class Robot implements Motion {
   support = 0;
   /** Hangs on the walls with nothing under the hull. */
   braced = false;
+  /** Push of the small side thrusters, m/s²; zero while any foot stands. */
+  readonly thrust = new Vector3();
   /** Speed of the last landing, m/s; 0 when nothing landed during this step of time. */
   landing = 0;
   /** Where the driver wants to go, a unit vector or zero. */
@@ -64,7 +66,7 @@ export class Robot implements Motion {
   private readonly gait: Gait;
   private readonly footSpeeds: Vector3[];
 
-  constructor(private readonly planet: Planet) {
+  constructor(private readonly planet: Field) {
     this.gait = new Gait(planet);
     this.footSpeeds = this.legs.map(() => new Vector3());
   }
@@ -102,6 +104,8 @@ export class Robot implements Motion {
     this.weigh();
     this.turn(dt, drive.look);
     this.push(dt, drive);
+    this.steer(dt, drive);
+    this.position.addScaledVector(this.velocity, dt);
     this.keepOut();
     this.body.update(dt, this, this.legs, this.footfalls.length, drive.look);
     this.legs.forEach((leg, i) => poseLeg(leg, this.body, this.planet, this.footSpeeds[i], dt));
@@ -155,7 +159,9 @@ export class Robot implements Motion {
 
     c.copy(look).addScaledVector(this.up, -look.dot(this.up));
     const angle = c.lengthSq() > 0.01 ? Math.atan2(b.crossVectors(this.forward, c).dot(this.up), this.forward.dot(c)) : 0;
-    this.turning = clamp((angle * (1 - Math.exp(-9 * dt))) / dt, -FASTEST_TURN, FASTEST_TURN);
+    // The look may jump, the hull follows at a pace the feet can keep up with.
+    const wanted = clamp(angle * 6, -tuning.turn, tuning.turn);
+    this.turning += clamp(wanted - this.turning, -TURN_PUSH * dt, TURN_PUSH * dt);
     this.forward.applyAxisAngle(this.up, this.turning * dt);
     this.squareUp();
   }
@@ -198,7 +204,21 @@ export class Robot implements Motion {
       velocity.addScaledVector(c.copy(position).normalize().add(up).normalize(), tuning.jump);
       this.airborne = 0.3;
     }
-    position.addScaledVector(velocity, dt);
+  }
+
+  /** In the air small thrusters push the robot along the ground below, but not faster than it walks. */
+  private steer(dt: number, drive: Drive): void {
+    this.thrust.set(0, 0, 0);
+    if (this.legs.some(({ planted }) => planted)) return;
+    const wish = this.course(drive, a);
+    const sky = b.copy(this.position).normalize();
+    wish.addScaledVector(sky, -wish.dot(sky));
+    if (wish.lengthSq() < 0.01) return;
+    wish.normalize();
+    const missing = tuning.speed * drive.haste - this.velocity.dot(wish);
+    if (missing <= 0) return;
+    this.thrust.copy(wish).multiplyScalar(Math.min(tuning.thrust, missing / dt));
+    this.velocity.addScaledVector(this.thrust, dt);
   }
 
   private stands(): Foothold[] {

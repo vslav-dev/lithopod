@@ -27,14 +27,12 @@ export class Sound {
   private wind!: Voice;
   private rumble!: Voice;
   private drill!: Voice;
+  private gas!: Voice;
   private whine!: { gain: GainNode; wave: OscillatorNode };
 
-  /** Browsers allow sound only after a click. */
+  /** Browsers allow sound only after a press of anything but Esc; until then this does nothing. */
   start(): void {
-    if (this.context) {
-      void this.context.resume();
-      return;
-    }
+    if (this.context || !navigator.userActivation.hasBeenActive) return;
     const context = (this.context = new AudioContext());
     this.master = context.createGain();
     this.master.gain.value = 0.7;
@@ -45,6 +43,7 @@ export class Sound {
     this.wind = this.voice('bandpass', 260, 0.6);
     this.rumble = this.voice('lowpass', 170, 0.7);
     this.drill = this.voice('bandpass', 700, 1.2);
+    this.gas = this.voice('highpass', 2600, 0.7);
     const wave = context.createOscillator();
     const gain = context.createGain();
     wave.type = 'sawtooth';
@@ -55,19 +54,29 @@ export class Sound {
     this.whine = { gain, wave };
   }
 
+  /** Silence that costs nothing: the sound card stops working for the game. */
+  pause(): void {
+    void this.context?.suspend();
+  }
+
+  resume(): void {
+    void this.context?.resume();
+  }
+
   toggle(): void {
     this.muted = !this.muted;
     if (this.context) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.7, this.context.currentTime, 0.05);
   }
 
-  /** Steady sounds: how open the sky is, how much rock slides near by, what the drill bites. */
-  update(sky: number, slide: number, bite: Rock | null, drilling: boolean, time: number): void {
+  /** Steady sounds: how open the sky is, how much rock slides near by, what the drill bites, whether thrusters fire. */
+  update(sky: number, slide: number, bite: Rock | null, drilling: boolean, thrusting: boolean, time: number): void {
     if (!this.context) return;
     const now = this.context.currentTime;
     const glide = (param: AudioParam, value: number, lag = 0.1): void => void param.setTargetAtTime(value, now, lag);
     glide(this.wind.gain.gain, 0.012 + 0.05 * sky * (0.7 + 0.3 * Math.sin(time * 0.7)), 0.5);
     glide(this.wind.filter.frequency, sky > 0.4 ? 260 + 90 * Math.sin(time * 0.31) : 90, 0.5);
     glide(this.rumble.gain.gain, 0.9 * slide);
+    glide(this.gas.gain.gain, thrusting ? 0.07 : 0, 0.03);
     const hard = bite === Rock.Stone || bite === Rock.Crystal;
     glide(this.drill.gain.gain, bite === null ? 0 : hard ? 0.3 : 0.2, 0.04);
     glide(this.drill.filter.frequency, hard ? 520 + 160 * Math.sin(time * 33) : bite === Rock.Sand ? 2400 : 900, 0.03);

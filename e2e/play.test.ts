@@ -1,22 +1,22 @@
 import { expect, test } from 'vitest';
-import { open, play, shot } from './browser';
+import { open, play, ready, shot } from './browser';
 
-test('opens the menu, plays, walks, drills and pours', async () => {
-  const { page, errors } = await open();
-  await page.waitForTimeout(800);
+test('opens the menu, plays, walks, drills, pours and keeps the game', async () => {
+  const { page, errors } = await open('4400-1');
+  await page.waitForTimeout(2500);
   await shot(page, '01-menu');
   await play(page);
   await page.waitForTimeout(700);
   await shot(page, '02-start');
 
   const place = () => page.evaluate(() => window.game.robot.position.toArray());
+  const way = (one: number[], two: number[]): number => Math.hypot(...one.map((v, i) => v - two[i]));
   const from = await place();
   await page.keyboard.down('KeyW');
   await page.waitForTimeout(1500);
   await shot(page, '03-walk');
   await page.keyboard.up('KeyW');
-  const to = await place();
-  expect(Math.hypot(...to.map((v, i) => v - from[i]))).toBeGreaterThan(4);
+  expect(way(await place(), from)).toBeGreaterThan(4);
 
   await page.mouse.move(700, 600, { steps: 5 });
   await page.mouse.down();
@@ -24,13 +24,19 @@ test('opens the menu, plays, walks, drills and pours', async () => {
   await shot(page, '04-drill');
   await page.mouse.up();
   const load = () => page.evaluate(() => [...window.game.hopper.values()].reduce((sum, volume) => sum + volume, 0));
+  // The robot slides into the hole it has dug, and nothing is poured onto the robot itself: look up and away.
+  await page.mouse.move(700, 250, { steps: 5 });
+  await page.waitForTimeout(500);
   const full = await load();
-  expect(full).toBeGreaterThan(3);
+  expect(full).toBeGreaterThan(20);
   await page.mouse.down({ button: 'right' });
   await page.waitForTimeout(800);
   await page.mouse.up({ button: 'right' });
-  expect(await load()).toBeLessThan(full);
+  await page.waitForTimeout(300);
+  expect(await load()).toBeLessThan(full - 2);
   await shot(page, '05-pour');
+  // The rock comes to rest.
+  await page.waitForTimeout(6000);
 
   await page.evaluate(() => document.exitPointerLock());
   await page.waitForSelector('.menu .play', { state: 'visible' });
@@ -39,9 +45,219 @@ test('opens the menu, plays, walks, drills and pours', async () => {
   expect(await page.locator('.knobs output').first().textContent()).toBe('10');
   await page.click('.menu .reset');
   expect(await page.locator('.knobs output').first().textContent()).toBe('6');
-  const address = page.url();
+
+  // The ground around the robot, the robot and its load after a reload are what they were.
+  const state = () =>
+    page.evaluate(() => {
+      const { robot, mirror, hopper } = window.game;
+      const at = robot.position.toArray().map(Math.floor);
+      const cells: number[] = [];
+      for (let z = -12; z <= 12; z++) for (let y = -12; y <= 12; y++) for (let x = -12; x <= 12; x++) cells.push(mirror.fillAt(at[0] + x, at[1] + y, at[2] + z));
+      return { at: robot.position.toArray(), at0: at, cells: cells.join(), hopper: [...hopper].map(([rock, volume]) => [rock, Math.round(volume * 100)]) };
+    });
+  const before = await state();
+  await page.evaluate(() => window.game.link.save());
+  await page.reload();
+  await ready(page);
+  await page.waitForTimeout(500);
+  const after = await state();
+  expect(way(after.at, before.at)).toBeLessThan(0.3);
+  expect(after.hopper).toEqual(before.hopper);
+  if (after.at0.join() === before.at0.join()) expect(after.cells).toBe(before.cells);
+  await shot(page, '06-loaded');
+
+  // Starting anew brings the untouched planet back, after a second question.
+  const isDug = () => page.evaluate(() => window.game.hopper.size > 0);
+  expect(await isDug()).toBe(true);
+  await page.click('.menu .restart');
+  await page.waitForTimeout(200);
+  expect(await isDug()).toBe(true);
+  await page.click('.menu .restart');
+  await page.waitForFunction(() => window.game?.isHere && window.game.hopper.size === 0);
+
   await page.click('.menu .another');
-  await page.waitForFunction((old) => location.href !== old && document.querySelector('.menu .play') !== null, address);
+  await page.waitForFunction(() => !location.hash.endsWith('4400-1') && window.game?.isHere);
+  await page.click('.menu .sizes button');
+  await page.waitForFunction(() => location.hash.startsWith('#440-') && window.game?.isHere);
   expect(errors).toEqual([]);
+  await page.close();
+});
+
+test('Esc closes and opens the menu, the robot obeys at once', async () => {
+  const { page, errors } = await open('440-1');
+  const isMenu = () => page.isVisible('.menu');
+  const isCaptured = () => page.evaluate(() => document.pointerLockElement !== null);
+  /** How far the robot walks in a moment. */
+  const walk = () =>
+    page.evaluate(async () => {
+      const { robot } = window.game;
+      const from = robot.position.clone();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return robot.position.distanceTo(from);
+    });
+  // On a fresh page, before any click.
+  await page.keyboard.press('Escape');
+  expect(await isMenu()).toBe(false);
+  await page.keyboard.down('KeyW');
+  expect(await walk()).toBeGreaterThan(1);
+  await page.keyboard.up('KeyW');
+  await page.waitForFunction(() => document.pointerLockElement !== null);
+
+  // With a window, Chrome keeps this Esc to itself: it frees the mouse and gives it back only after a second.
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('#stage')!.requestPointerLock = () => Promise.reject(new Error('Too early'));
+    document.exitPointerLock();
+  });
+  await page.waitForSelector('.menu', { state: 'visible' });
+  await page.keyboard.press('Escape');
+  expect(await isMenu()).toBe(false);
+  await page.keyboard.down('KeyW');
+  expect(await walk()).toBeGreaterThan(1);
+  await page.keyboard.up('KeyW');
+  expect(await isMenu()).toBe(false);
+  expect(await isCaptured()).toBe(false);
+  await page.evaluate(() => Reflect.deleteProperty(document.querySelector('#stage')!, 'requestPointerLock'));
+  await page.keyboard.press('KeyA');
+  await page.waitForFunction(() => document.pointerLockElement !== null);
+
+  // A key held down opens the menu and leaves it open.
+  await page.keyboard.down('Escape');
+  await page.waitForSelector('.menu', { state: 'visible' });
+  await page.keyboard.down('Escape');
+  await page.keyboard.down('Escape');
+  await page.keyboard.up('Escape');
+  expect(await isMenu()).toBe(true);
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+test('the menu stops everything: no frames, no world, and what was dug is saved', async () => {
+  const { page, errors } = await open('440-1');
+  const frames = () => page.evaluate(() => window.game.stage.renderer.info.render.frame);
+  /** Waits until not a single frame is drawn for a while. */
+  const stops = async () => {
+    for (let last = -1, now = await frames(); now !== last; now = await frames()) {
+      last = now;
+      await page.waitForTimeout(400);
+    }
+  };
+  const volume = () => page.evaluate(() => [...window.game.hopper.values()].reduce((sum, one) => sum + one, 0));
+  const place = () => page.evaluate(() => window.game.robot.position.toArray());
+
+  // A new planet is built behind the menu and then stands still.
+  await stops();
+  await play(page);
+  const from = await frames();
+  await page.waitForTimeout(500);
+  expect(await frames()).toBeGreaterThan(from + 5);
+
+  // Stopped in the middle of a jump and of drilling, the game goes on from the same moment.
+  await page.mouse.down();
+  await page.waitForTimeout(800);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(250);
+  await page.evaluate(() => document.exitPointerLock());
+  await page.waitForSelector('.menu', { state: 'visible' });
+  const stopped = await frames();
+  const at = await place();
+  await page.waitForTimeout(700);
+  expect(await frames()).toBe(stopped);
+  expect(await place()).toEqual(at);
+  await page.mouse.up();
+
+  // A slider and a new window size show up at once, by a single drawing.
+  await page.locator('.knobs label', { hasText: 'Охват карты' }).locator('input').fill('60');
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.waitForFunction((old) => window.game.stage.renderer.info.render.frame > old, stopped);
+  await stops();
+  await shot(page, '08-pause');
+
+  // Another window comes to the front.
+  await play(page);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect(await page.isVisible('.menu')).toBe(true);
+  await stops();
+
+  const dug = await volume();
+  expect(dug).toBeGreaterThan(5);
+  await page.reload();
+  await ready(page);
+  await page.waitForFunction(() => window.game.hopper.size > 0);
+  expect(await volume()).toBeCloseTo(dug, 1);
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+test('shows coordinates and keeps the sliders', async () => {
+  const { page, errors } = await open('4400-1');
+  expect(await page.textContent('.place p')).toMatch(/^0,00° [сю]\. ш\. · 0,00° [вз]\. д\.$/);
+  const speed = page.locator('.knobs label').first();
+  await speed.locator('input').fill('10');
+  await page.reload();
+  await ready(page);
+  expect(await speed.locator('output').textContent()).toBe('10');
+  await page.click('.menu .reset');
+  await page.reload();
+  await ready(page);
+  expect(await speed.locator('output').textContent()).toBe('6');
+  // The cave is north of the start.
+  await play(page);
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(1500);
+  await page.keyboard.up('KeyW');
+  await shot(page, '07-coordinates');
+  expect(await page.textContent('.place p')).toMatch(/^0,[01]\d° с\. ш\./);
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+test('the menu can be read to the end in a low window', async () => {
+  const { page, errors } = await open('440-1');
+  await page.setViewportSize({ width: 1000, height: 500 });
+  expect((await page.locator('.menu h1').boundingBox())!.y).toBeGreaterThan(0);
+  const last = page.locator('.menu button').last();
+  await last.scrollIntoViewIfNeeded();
+  const { y, height } = (await last.boundingBox())!;
+  expect(y + height).toBeLessThanOrEqual(500);
+  // The map keeps to its corner.
+  const map = (await page.locator('.map').boundingBox())!;
+  expect(map.x + map.width).toBeGreaterThan(960);
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+test('the map turns in three ways and remembers the last one', async () => {
+  const { page, errors } = await open('440-1');
+  const mode = () => page.evaluate(() => window.game.map.mode);
+  const { x, y, width, height } = (await page.locator('.map').boundingBox())!;
+  expect(x + width).toBeGreaterThan(1400);
+  expect(y).toBeLessThan(40);
+  expect(width).toBe(height);
+  await play(page);
+  expect(await mode()).toBe('heading');
+  const pictures: string[] = [];
+  await page.evaluate(() => window.game.camera.turn(900, 0));
+  for (const [name, text] of [['look', 'наклоняется'], ['fixed', 'север'], ['heading', 'верх всегда вверху']]) {
+    await page.keyboard.press('KeyV');
+    expect(await mode()).toBe(name);
+    expect(await page.textContent('.mode p')).toContain(text);
+    await page.waitForTimeout(100);
+    pictures.push((await page.screenshot({ clip: { x, y, width, height } })).toString('base64'));
+  }
+  expect(new Set(pictures).size).toBe(3);
+  await page.keyboard.press('KeyV');
+  await page.reload();
+  await ready(page);
+  expect(await mode()).toBe('look');
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+test('says so when the world breaks', async () => {
+  const { page } = await open('440-1');
+  expect(await page.isVisible('.trouble')).toBe(false);
+  await page.evaluate(() => window.game.link.send({ robot: null!, drill: null, pour: null }, { position: [0, 0, 0], forward: [1, 0, 0] }));
+  await page.waitForSelector('.trouble', { state: 'visible' });
+  expect(await page.textContent('.trouble')).toContain('Планета остановилась');
   await page.close();
 });

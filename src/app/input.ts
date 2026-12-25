@@ -5,31 +5,48 @@ export class Input {
   wheel = 0;
   drilling = false;
   pouring = false;
+  /** The player steers the robot; false while the menu is open. */
+  playing = false;
   private readonly held = new Set<string>();
 
   constructor(
     private readonly canvas: HTMLElement,
     private readonly onKey: (code: string) => void,
-    private readonly onCapture: (captured: boolean) => void,
+    private readonly onPlaying: (playing: boolean) => void,
   ) {
     document.addEventListener('pointerlockchange', () => {
-      this.release();
-      this.onCapture(this.captured);
+      // With the mouse captured, Esc only frees the mouse: the page does not hear of the key.
+      if (!this.captured) this.pause();
+      // The browser may hand the mouse over after the menu was opened again.
+      else if (!this.playing) document.exitPointerLock();
     });
-    window.addEventListener('blur', () => this.release());
+    window.addEventListener('blur', () => this.pause());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.pause();
+    });
     window.addEventListener('keydown', (event) => {
-      if (!this.captured) return;
+      if (event.code === 'Escape') {
+        // Held a little too long, the key that opened the menu must not close it.
+        if (!event.repeat) this.toggle();
+        return;
+      }
+      if (!this.playing) return;
+      this.capture();
       if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
       if (!event.repeat) this.onKey(event.code);
       this.held.add(event.code);
     });
     window.addEventListener('keyup', ({ code }) => this.held.delete(code));
     window.addEventListener('mousemove', ({ movementX, movementY }) => {
-      if (!this.captured) return;
+      if (!this.playing) return;
       this.dx += movementX;
       this.dy += movementY;
     });
-    window.addEventListener('mousedown', ({ button }) => this.press(button, true));
+    window.addEventListener('mousedown', ({ button }) => {
+      if (!this.playing) return;
+      this.capture();
+      this.press(button, true);
+    });
     window.addEventListener('mouseup', ({ button }) => this.press(button, false));
     window.addEventListener('contextmenu', (event) => event.preventDefault());
     canvas.addEventListener('wheel', (event) => {
@@ -38,13 +55,11 @@ export class Input {
     }, { passive: false });
   }
 
-  get captured(): boolean {
-    return document.pointerLockElement === this.canvas;
-  }
-
-  capture(): void {
-    // The browser refuses for a second after Esc; the menu then simply stays open.
-    void Promise.resolve(this.canvas.requestPointerLock()).catch(() => this.onCapture(false));
+  play(): void {
+    this.playing = true;
+    this.canvas.style.cursor = 'none';
+    this.capture();
+    this.onPlaying(true);
   }
 
   /** −1, 0 or 1 from two opposite groups of keys. */
@@ -57,15 +72,36 @@ export class Input {
     return this.held.has(code);
   }
 
-  private press(button: number, down: boolean): void {
-    if (down && !this.captured) return;
-    if (button === 0) this.drilling = down;
-    if (button === 2) this.pouring = down;
+  private get captured(): boolean {
+    return document.pointerLockElement === this.canvas;
   }
 
-  private release(): void {
+  private pause(): void {
+    if (!this.playing) return;
+    this.playing = false;
+    this.canvas.style.cursor = '';
     this.held.clear();
     this.drilling = this.pouring = false;
     this.dx = this.dy = this.wheel = 0;
+    document.exitPointerLock();
+    this.onPlaying(false);
+  }
+
+  private toggle(): void {
+    if (this.playing) this.pause();
+    else this.play();
+  }
+
+  /**
+   * Keeps the mouse inside the game. The browser refuses for a second after Esc, and Esc itself does not count as a
+   * press: the robot obeys the free mouse until the next press of anything else captures it.
+   */
+  private capture(): void {
+    if (!this.captured) void Promise.resolve(this.canvas.requestPointerLock()).catch(() => undefined);
+  }
+
+  private press(button: number, down: boolean): void {
+    if (button === 0) this.drilling = down;
+    if (button === 2) this.pouring = down;
   }
 }

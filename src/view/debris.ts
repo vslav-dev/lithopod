@@ -16,8 +16,7 @@ import {
 } from 'three';
 import { Rock, ROCKS } from '@/config/rocks';
 import { tuning } from '@/config/tuning';
-import type { Daylight } from '@/world/daylight';
-import type { Planet } from '@/world/planet';
+import type { Field } from '@/world/field';
 import { type Skylight, skylit } from './skylit';
 
 const CHIPS = 420;
@@ -55,9 +54,8 @@ export class Debris {
   private nextPuff = 0;
 
   constructor(
-    private readonly planet: Planet,
-    private readonly daylight: Daylight,
-    skylight: Skylight,
+    private readonly planet: Field,
+    private readonly skylight: Skylight,
   ) {
     const material = skylit(new MeshStandardMaterial({ roughness: 0.9, flatShading: true }), skylight, 'chips');
     this.mesh = new InstancedMesh(new IcosahedronGeometry(1, 0), material, CHIPS);
@@ -92,20 +90,25 @@ export class Debris {
 
   /** Raises a puff of dust. */
   puff(at: Vector3, normal: Vector3, rock: Rock, size: number, strength: number): void {
+    const speed = normal.clone().multiplyScalar(0.5 + Math.random()).add(scatter(0.6));
+    const color = new Color(ROCKS[rock].color).lerp(new Color(0xffffff), 0.15);
+    this.blow(at.clone().add(scatter(size * 0.4)), speed, color, size * (0.7 + 0.6 * Math.random()), size * 0.9, 0.9 + Math.random() * 1.3, strength);
+  }
+
+  /** A short burst of white gas from a nozzle. */
+  gas(at: Vector3, speed: Vector3): void {
+    this.blow(at, speed.clone().add(scatter(0.7)), new Color(0xdfeaf2), 0.07, 1.5, 0.22 + Math.random() * 0.16, 0.3);
+  }
+
+  private blow(at: Vector3, speed: Vector3, color: Color, size: number, growth: number, life: number, strength: number): void {
     const i = this.nextPuff;
     this.nextPuff = (i + 1) % PUFFS;
     const puff = this.puffs[i];
-    puff.at.copy(at).add(scatter(size * 0.4));
-    puff.speed.copy(normal).multiplyScalar(0.5 + Math.random()).add(scatter(0.6));
-    puff.size = size * (0.7 + 0.6 * Math.random());
-    puff.growth = size * 0.9;
-    puff.age = 0;
-    puff.life = 0.9 + Math.random() * 1.3;
+    puff.at.copy(at);
+    puff.speed.copy(speed);
+    Object.assign(puff, { size, growth, age: 0, life, strength });
     // Dust has no lighting of its own: it is as bright as the place it rises in.
-    const light = 0.18 + 0.82 * this.daylight.skyAt(at.x, at.y, at.z) ** 2;
-    puff.strength = strength;
-    const color = new Color(ROCKS[rock].color).lerp(new Color(0xffffff), 0.15).multiplyScalar(light);
-    color.toArray(this.dust.geometry.getAttribute('color').array, i * 3);
+    color.multiplyScalar(0.18 + 0.82 * this.skylight.skyAt(at) ** 2).toArray(this.dust.geometry.getAttribute('color').array, i * 3);
     this.dust.geometry.getAttribute('color').needsUpdate = true;
   }
 

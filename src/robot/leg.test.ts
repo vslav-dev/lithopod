@@ -1,6 +1,6 @@
 import { Vector3 } from 'three';
 import { describe, expect, test } from 'vitest';
-import { Planet } from '@/world/planet';
+import { Mirror } from '@/world/mirror';
 import { bendArch, COXA, FEMUR, METATARSUS, newLeg, poseLeg, TARSUS, TIBIA } from './leg';
 
 const LENGTHS = [COXA, FEMUR, TIBIA, METATARSUS, TARSUS];
@@ -28,7 +28,7 @@ describe('the leg', () => {
   ])('%s keeps its segments whole and reaches the foot', (_, foot) => {
     const leg = newLeg(0);
     leg.foot.copy(foot);
-    poseLeg(leg, body, new Planet(), still, 1);
+    poseLeg(leg, body, new Mirror(0), still, 1);
     LENGTHS.forEach((length, i) => expect(leg.joints[i].distanceTo(leg.joints[i + 1])).toBeCloseTo(length, 4));
     expect(leg.joints[5].distanceTo(foot)).toBeLessThan(0.02);
     expect(leg.joints[2].y).toBeGreaterThan(leg.joints[1].y);

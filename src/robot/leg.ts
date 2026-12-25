@@ -1,6 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import type { Rock } from '@/config/rocks';
-import type { Planet } from '@/world/planet';
+import type { Field } from '@/world/field';
 
 const { lerp, smoothstep } = MathUtils;
 
@@ -94,7 +94,7 @@ const target = new Vector3();
  * and the three long segments between them arch over in one plane. `trail` is the speed of the foot, m/s:
  * the tip lags behind it.
  */
-export function poseLeg(leg: Leg, body: Frame, planet: Planet, trail: Vector3, dt: number): void {
+export function poseLeg(leg: Leg, body: Frame, planet: Field, trail: Vector3, dt: number): void {
   const [hip, root, knee, shin, heel, tip] = leg.joints;
   outward(body, leg.azimuth, out);
   hip.copy(body.position).addScaledVector(out, HIP);

@@ -1,25 +1,25 @@
 import './style.css';
+import { goTo, readPlace } from '@/app/address';
 import { Game } from '@/app/game';
 import { Hud } from '@/app/hud';
+import { loadSettings } from '@/app/settings';
 
-/** The planet is named by the number after # in the address, so a good one can be kept. */
-const seed = Number(location.hash.slice(1)) || 1;
+const place = readPlace();
+loadSettings();
 
-const root = document.querySelector<HTMLElement>('#hud')!;
-root.innerHTML = '<div class="loading">Собираю планету…</div>';
-
-// Two frames later the browser has shown the message, and the heavy work may block it.
-requestAnimationFrame(() =>
-  requestAnimationFrame(() => {
-    const hud = new Hud(root, {
-      play: () => game.play(),
-      another: () => {
-        location.hash = String(1 + Math.floor(Math.random() * 99_999));
-        location.reload();
-      },
-    });
-    const game = new Game(document.querySelector<HTMLCanvasElement>('#stage')!, hud, seed);
-    if (import.meta.env.DEV) Object.assign(window, { game });
-    game.start();
-  }),
-);
+const hud = new Hud(document.querySelector<HTMLElement>('#hud')!, place, {
+  play: () => game.play(),
+  // Leaving a planet saves it first.
+  open: async (next) => {
+    await game.link.save();
+    goTo(next);
+  },
+  restart: async () => {
+    await game.link.erase();
+    location.reload();
+  },
+  tuned: () => game.refresh(),
+});
+const game = new Game(document.querySelector<HTMLCanvasElement>('#stage')!, hud, place);
+if (import.meta.env.DEV) Object.assign(window, { game });
+game.run();

@@ -1,32 +1,71 @@
-import { type Data3DTexture, type MeshStandardMaterial, type Vector3, type WebGLProgramParametersWithUniforms } from 'three';
-import { CELL, SIZE } from '@/world/planet';
+import {
+  Data3DTexture,
+  LinearFilter,
+  type MeshStandardMaterial,
+  RGFormat,
+  ShaderChunk,
+  Vector3,
+  type WebGLProgramParametersWithUniforms,
+} from 'three';
+import { type Light, LIGHT_SIDE, LIGHT_SPAN, skyAt } from '@/world/daylight';
 
-/** Shared by everything that stands on the planet. */
-export interface Skylight {
-  daylight: { value: Data3DTexture };
-  sun: { value: Vector3 };
+/** Light that everything on the planet shares: the sun, and the cube around the robot that knows the caves. */
+export class Skylight {
+  readonly uniforms: {
+    daylight: { value: Data3DTexture };
+    lightCorner: { value: Vector3 };
+    sun: { value: Vector3 };
+    coreRadius: { value: number };
+  };
+  private light: Light = { corner: new Vector3(), data: new Uint8Array(LIGHT_SIDE ** 3 * 2) };
+
+  constructor(
+    readonly sun: Vector3,
+    coreRadius: number,
+  ) {
+    const texture = new Data3DTexture(this.light.data, LIGHT_SIDE, LIGHT_SIDE, LIGHT_SIDE);
+    texture.format = RGFormat;
+    texture.minFilter = texture.magFilter = LinearFilter;
+    texture.unpackAlignment = 1;
+    this.uniforms = { daylight: { value: texture }, lightCorner: { value: this.light.corner }, sun: { value: sun }, coreRadius: { value: coreRadius } };
+  }
+
+  show(light: Light): void {
+    this.light = light;
+    const { daylight, lightCorner } = this.uniforms;
+    lightCorner.value = light.corner;
+    daylight.value.image.data = light.data;
+    daylight.value.needsUpdate = true;
+  }
+
+  /** Sky seen from a place, 0…1. */
+  skyAt(place: Vector3): number {
+    return skyAt(this.light, place);
+  }
 }
 
 type Patch = (shader: WebGLProgramParametersWithUniforms) => void;
 
-const after = (chunk: string, code: string): [string, string] => [`#include <${chunk}>`, `#include <${chunk}>\n${code}`];
-
-/** Inserts code after a shader chunk of three.js and fails loudly if a new version renames the chunk. */
-export function insertAfter(source: string, chunk: string, code: string): string {
-  const [from, to] = after(chunk, code);
-  if (!source.includes(from)) throw new Error(`Shader chunk is missing: ${chunk}`);
+/** Replaces code of three.js and fails loudly if a new version renames it. */
+function replace(source: string, from: string, to: string): string {
+  if (!source.includes(from)) throw new Error(`Shader code is missing: ${from}`);
   return source.replace(from, to);
 }
 
+/** Inserts code after a shader chunk of three.js. */
+export const insertAfter = (source: string, chunk: string, code: string): string =>
+  replace(source, `#include <${chunk}>`, `#include <${chunk}>\n${code}`);
+
+const SUN_INFO = 'getDirectionalLightInfo( directionalLight, directLight );';
+
 /**
  * Replaces the usual constant ambient light with one that knows the place: open sky, a dark tunnel,
- * crystals near by or the hot core.
+ * crystals near by or the hot core. The sun shines only on its side of the planet and never underground.
  */
 export function skylit(material: MeshStandardMaterial, skylight: Skylight, key: string, patch?: Patch): MeshStandardMaterial {
   material.customProgramCacheKey = () => key;
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.daylight = skylight.daylight;
-    shader.uniforms.sun = skylight.sun;
+    Object.assign(shader.uniforms, skylight.uniforms);
     shader.vertexShader = insertAfter(shader.vertexShader, 'common', 'varying vec3 vPlace;');
     shader.vertexShader = insertAfter(
       shader.vertexShader,
@@ -43,9 +82,12 @@ export function skylit(material: MeshStandardMaterial, skylight: Skylight, key: 
       'common',
       `
       uniform mediump sampler3D daylight;
-      uniform vec3 sun;
+      uniform vec3 lightCorner, sun;
+      uniform float coreRadius;
       varying vec3 vPlace;
-      float closedIn = 0.0;`,
+      float closedIn = 0.0;
+      float buried = 0.0;
+      float sunShare = 1.0;`,
     );
     shader.fragmentShader = insertAfter(
       shader.fragmentShader,
@@ -54,15 +96,26 @@ export function skylit(material: MeshStandardMaterial, skylight: Skylight, key: 
       {
         vec3 facing = inverseTransformDirection(normal, viewMatrix);
         vec3 upward = normalize(vPlace);
-        vec2 around = texture(daylight, (vPlace + facing) / ${(SIZE * CELL).toFixed(1)} + 0.5).rg;
-        float day = mix(0.2, 1.0, smoothstep(-0.35, 0.3, dot(upward, sun)));
+        vec3 spot = (vPlace + facing - lightCorner) / ${LIGHT_SPAN.toFixed(1)};
+        vec3 margin = min(spot, 1.0 - spot);
+        float known = smoothstep(0.0, 0.06, min(margin.x, min(margin.y, margin.z)));
+        // Outside the cube there is only the open planet and the dark under it.
+        vec2 around = mix(vec2(1.0 - buried, 0.0), texture(daylight, spot).rg, known);
+        float height = dot(upward, sun);
+        float day = mix(0.2, 1.0, smoothstep(-0.35, 0.3, height));
+        sunShare = smoothstep(-0.05, 0.03, height) * smoothstep(0.03, 0.35, around.r);
         vec3 sky = mix(vec3(0.20, 0.13, 0.10), vec3(0.34, 0.41, 0.54), dot(facing, upward) * 0.5 + 0.5);
         vec3 ambient = sky * day * around.r * around.r;
         ambient += vec3(0.10, 0.85, 0.80) * around.g;
-        ambient += vec3(1.0, 0.28, 0.06) * 1.3 * smoothstep(21.0, 13.0, length(vPlace));
+        ambient += vec3(1.0, 0.28, 0.06) * 1.3 * smoothstep(coreRadius + 8.0, coreRadius, length(vPlace));
         ambient += vec3(0.010, 0.013, 0.018);
         totalEmissiveRadiance += diffuseColor.rgb * ambient * (1.0 - closedIn);
       }`,
+    );
+    shader.fragmentShader = replace(
+      shader.fragmentShader,
+      '#include <lights_fragment_begin>',
+      replace(ShaderChunk.lights_fragment_begin, SUN_INFO, `${SUN_INFO}\ndirectLight.color *= sunShare;`),
     );
     patch?.(shader);
   };

@@ -13,9 +13,10 @@ export default defineConfig({
   test: {
     testTimeout: 60_000,
     // Browser tests need the graphics card to themselves: after the others and one file at a time.
+    // A big planet takes half a gigabyte, so no more than two pages are open at once.
     projects: [
       { extends: true, test: { name: 'src', include: ['src/**/*.test.ts'], sequence: { groupOrder: 0 } } },
-      { extends: true, test: { name: 'e2e', include: ['e2e/**/*.test.ts'], fileParallelism: false, sequence: { groupOrder: 1 } } },
+      { extends: true, test: { name: 'e2e', include: ['e2e/**/*.test.ts'], fileParallelism: false, maxConcurrency: 2, sequence: { groupOrder: 1 } } },
     ],
   },
 });

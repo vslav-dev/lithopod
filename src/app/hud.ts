@@ -1,6 +1,10 @@
-import { ROCKS, Rock } from '@/config/rocks';
-import { KNOBS, tuning, type TuningKey } from '@/config/tuning';
+import { type Rock, ROCKS } from '@/config/rocks';
+import { DEFAULTS, KNOBS, MAP_MODES, type MapMode, SIZES, tuning, type TuningKey } from '@/config/tuning';
 import type { Haul } from '@/world/drill';
+import type { Place } from './address';
+import type { Coordinates } from './compass';
+import { rockIcon } from './icons';
+import { saveSettings } from './settings';
 
 const KEYS: [keys: string, action: string][] = [
   ['Мышь', 'смотреть'],
@@ -8,20 +12,20 @@ const KEYS: [keys: string, action: string][] = [
   ['ЛКМ', 'бурить'],
   ['ПКМ', 'высыпать породу'],
   ['Shift', 'бегом'],
-  ['Пробел', 'прыжок'],
+  ['Пробел', 'прыжок, в воздухе W A S D — сопла'],
   ['Колесо', 'камера ближе и дальше'],
   ['R', 'вернуться на старт'],
-  ['H', 'спрятать подсказки'],
+  ['V', 'как поворачивается карта'],
   ['M', 'звук'],
-  ['Esc', 'меню и настройки'],
+  ['Esc', 'пауза и меню'],
 ];
 
 const IDEAS = [
+  'Пробури тоннель в земле: свод держится. Но местами в ней попадается рыхлая, она осыплется.',
   'Копай песок: яма засыпается, глубоко не уйти.',
-  'Пробури тоннель в земле: свод рухнет до самой поверхности.',
-  'Пробури шахту в скале, смотри вниз и иди: робот спустится по стенам.',
+  'Пробури шахту, смотри вниз и иди: робот спустится по стенам. Копать можно до самого ядра.',
   'Зайди в пещеру. Кристаллы светятся, в стенах спрятан песок.',
-  'Иди прямо на отвесную скалу, не останавливаясь.',
+  'Прыгни с горы и подруливай соплами.',
   'Обрежь кусок скалы со всех сторон: он рассыплется щебнем.',
 ];
 
@@ -32,8 +36,15 @@ export interface Screen {
 
 export interface MenuActions {
   play: () => void;
-  another: () => void;
+  open: (place: Place) => Promise<void>;
+  /** Throws away everything dug on this planet. */
+  restart: () => Promise<void>;
+  /** A slider was moved. */
+  tuned: () => void;
 }
+
+/** A cell of the hopper looks half full with this much rock, m³. */
+const HALF = 250;
 
 const make = (tag: string, className: string, html = ''): HTMLElement => {
   const element = document.createElement(tag);
@@ -42,22 +53,35 @@ const make = (tag: string, className: string, html = ''): HTMLElement => {
   return element;
 };
 
+/** A number of degrees and the side it is counted to. */
+const degrees = (value: number, plus: string, minus: string): string =>
+  `${Math.abs(value).toFixed(2).replace('.', ',')}° ${value < 0 ? minus : plus}`;
+
 /** Everything written over the picture. */
 export class Hud {
-  private readonly aim = make('div', 'aim', '<i></i><p><b></b><span></span></p>');
+  private readonly aim = make('div', 'aim', '<i></i>');
   private readonly cave = make('div', 'cave');
-  private readonly state = make('div', 'state');
-  private readonly keys = make('div', 'keys');
   private readonly menu = make('div', 'menu');
+  private readonly loading = make('div', 'loading', 'Собираю планету…');
+  private readonly trouble = make('div', 'trouble');
+  /** The place for the map: the game draws it there. */
+  private readonly map = make('div', 'map');
+  private readonly place = make('div', 'place');
+  private readonly mapMode = make('div', 'mode');
+  private readonly cargo = make('div', 'cargo');
+  private readonly written = new Map<HTMLElement, string>();
   private readonly outputs = new Map<TuningKey, () => void>();
 
   constructor(
     root: HTMLElement,
+    private readonly planet: Place,
     private readonly actions: MenuActions,
   ) {
-    this.keys.innerHTML = KEYS.map(([keys, action]) => `<div><kbd>${keys}</kbd>${action}</div>`).join('');
     this.buildMenu();
-    root.replaceChildren(this.aim, this.cave, this.state, this.keys, this.menu);
+    this.trouble.hidden = true;
+    const scope = make('div', 'scope');
+    scope.append(this.map, this.place, this.mapMode);
+    root.replaceChildren(this.aim, this.cave, scope, this.cargo, this.loading, this.menu, this.trouble);
   }
 
   showMenu(visible: boolean): void {
@@ -65,21 +89,30 @@ export class Hud {
     this.aim.classList.toggle('off', visible);
   }
 
-  toggleKeys(): void {
-    this.keys.hidden = !this.keys.hidden;
+  showLoading(visible: boolean): void {
+    this.loading.hidden = !visible;
   }
 
-  /** The dot sits where the drill really hits, not in the middle of the screen. The name stands outside the ring. */
-  showAim(at: Screen | null, rock: Rock, ring: number): void {
+  get mapPlace(): DOMRect {
+    return this.map.getBoundingClientRect();
+  }
+
+  /** Says for a moment how the map turns now. */
+  showMapMode(mode: MapMode): void {
+    // A new element starts to fade from the beginning.
+    this.mapMode.replaceChildren(make('p', '', MAP_MODES.find((one) => one.mode === mode)!.label));
+  }
+
+  /** Something the player has to know: the game is not kept or the planet stopped. */
+  showTrouble(text: string): void {
+    this.trouble.hidden = false;
+    this.trouble.textContent = text;
+  }
+
+  /** The dot sits where the drill really hits, not in the middle of the screen. */
+  showAim(at: Screen | null): void {
     this.aim.hidden = at === null;
-    if (!at) return;
-    this.aim.style.transform = `translate(${at.x}px, ${at.y}px)`;
-    this.aim.style.setProperty('--ring', `${Math.min(ring, 420)}px`);
-    const { name, hint } = ROCKS[rock];
-    const [title, note] = [this.aim.querySelector('b')!, this.aim.querySelector('span')!];
-    if (title.textContent === name) return;
-    title.textContent = name;
-    note.textContent = hint;
+    if (at) this.aim.style.transform = `translate(${at.x}px, ${at.y}px)`;
   }
 
   showCave(at: Screen | null, distance: number): void {
@@ -89,33 +122,51 @@ export class Hud {
     this.cave.textContent = `◇ пещера · ${Math.round(distance)} м`;
   }
 
-  showState(depth: number, hopper: Haul, next: Rock | null): void {
-    const place = depth > 1.5 ? `Глубина ${Math.round(depth)} м` : 'На поверхности';
-    const load = [...hopper]
+  /** Where the robot is, right under the map. */
+  showPlace(depth: number, { north, east }: Coordinates): void {
+    const name = depth > 1.5 ? `Глубина <b>${Math.round(depth)} м</b>` : 'На поверхности';
+    this.write(this.place, `<h2>${name}</h2><p>${degrees(north, 'с. ш.', 'ю. ш.')} · ${degrees(east, 'в. д.', 'з. д.')}</p>`);
+  }
+
+  /** Every load in its own cell, filled the higher the more there is of it. `next` goes out first. */
+  showCargo(hopper: Haul, next: Rock | null): void {
+    const cells = [...hopper]
       .filter(([, volume]) => volume >= 0.5)
       .map(([rock, volume]) => {
-        const color = `#${ROCKS[rock].color.toString(16).padStart(6, '0')}`;
-        return `<div class="${rock === next ? 'next' : ''}"><i style="background:${color}"></i>${ROCKS[rock].name}<b>${Math.round(volume)} м³</b></div>`;
+        const { name, color } = ROCKS[rock];
+        const style = `--rock:#${color.toString(16).padStart(6, '0')};--level:${Math.round(100 - 100 * 2 ** (-volume / HALF))}%`;
+        return `<div class="${rock === next ? 'next' : ''}" style="${style}">${rockIcon(rock)}<b>${Math.round(volume)} м³</b><span>${name}</span></div>`;
       });
-    const html = `<h2>${place}</h2>${load.join('')}`;
-    if (this.state.innerHTML !== html) this.state.innerHTML = html;
+    this.write(this.cargo, cells.join(''));
+  }
+
+  /** Called every frame, touches the page only when there is something new. */
+  private write(element: HTMLElement, html: string): void {
+    if (this.written.get(element) === html) return;
+    this.written.set(element, html);
+    element.innerHTML = html;
   }
 
   private buildMenu(): void {
     this.menu.innerHTML = `
       <section>
         <h1>Lithopod</h1>
-        <p>Маленькая планета и робот на шести ногах. Песок сыпется, земля держит стенку, скала держит свод.</p>
+        <p>Планета и робот на шести ногах. Копать можно везде, почти до самого центра. Выкопанное сохраняется само.</p>
         <button class="play">Играть</button>
         <h3>Что попробовать</h3>
         <ul>${IDEAS.map((idea) => `<li>${idea}</li>`).join('')}</ul>
         <h3>Управление</h3>
         <div class="list">${KEYS.map(([keys, action]) => `<div><kbd>${keys}</kbd>${action}</div>`).join('')}</div>
+        <h3>Карта</h3>
+        <p>Стрелка — ты, смотрит туда же, куда бур. Синее — ходы и пещеры, зелёное — поверхность. Светлое ближе, фиолетовое дальше. Белый конус — верх, красный — север.</p>
       </section>
       <section>
         <h3>Подобрать ощущение</h3>
         <div class="knobs"></div>
-        <div class="row"><button class="reset">Вернуть числа</button><button class="another">Другая планета</button></div>
+        <div class="row"><button class="reset">Вернуть числа</button></div>
+        <h3>Планета № ${this.planet.seed}</h3>
+        <div class="row sizes">${SIZES.map(({ radius, label }) => `<button data-radius="${radius}"${radius === this.planet.radius ? ' class="now"' : ''}>${label}</button>`).join('')}</div>
+        <div class="row"><button class="another">Другая планета</button><button class="restart">Начать эту заново</button></div>
       </section>`;
     const knobs = this.menu.querySelector('.knobs')!;
     for (const { key, label, min, max, step } of KNOBS) {
@@ -128,17 +179,32 @@ export class Hud {
       input.addEventListener('input', () => {
         tuning[key] = input.valueAsNumber;
         show();
+        saveSettings();
+        this.actions.tuned();
       });
       this.outputs.set(key, show);
       show();
       knobs.append(row);
     }
-    const defaults = { ...tuning };
     this.menu.querySelector('.reset')!.addEventListener('click', () => {
-      Object.assign(tuning, defaults);
+      Object.assign(tuning, DEFAULTS);
       for (const show of this.outputs.values()) show();
+      saveSettings();
+      this.actions.tuned();
     });
     this.menu.querySelector('.play')!.addEventListener('click', this.actions.play);
-    this.menu.querySelector('.another')!.addEventListener('click', this.actions.another);
+    this.menu.querySelector('.another')!.addEventListener('click', () => {
+      void this.actions.open({ ...this.planet, seed: 1 + Math.floor(Math.random() * 99_999) });
+    });
+    for (const button of this.menu.querySelectorAll<HTMLElement>('.sizes button')) {
+      button.addEventListener('click', () => void this.actions.open({ ...this.planet, radius: Number(button.dataset.radius) }));
+    }
+    const restart = this.menu.querySelector<HTMLElement>('.restart')!;
+    restart.addEventListener('click', () => {
+      // What was dug cannot be brought back, so the button asks once more.
+      if (restart.classList.contains('sure')) return void this.actions.restart();
+      restart.classList.add('sure');
+      restart.textContent = 'Точно? Выкопанное пропадёт';
+    });
   }
 }

@@ -14,120 +14,113 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Rock } from '@/config/rocks';
-import { CHUNK, CHUNKS, type Planet, toCell } from '@/world/planet';
 import { seeded } from '@/world/random';
-import type { World } from '@/world/generate';
+import { type Growth, Thing } from '@/world/scatter';
 import type { Debris } from './debris';
 import { type Skylight, skylit } from './skylit';
 
+const UP = new Vector3(0, 1, 0);
+const HIDDEN = new Matrix4().makeScale(0, 0, 0);
+
+/** All things of one kind in one mesh. Places of those that are gone are used again. */
 interface Kind {
   mesh: InstancedMesh;
   rock: Rock;
-  /** Direction the thing grows in, and the point in the ground it holds on to. */
-  roots: { root: Vector3; normal: Vector3 }[];
+  free: number[];
+  size: (random: () => number) => Vector3;
 }
 
-const UP = new Vector3(0, 1, 0);
+interface Placed {
+  growth: Growth;
+  slot: number;
+}
 
-/** Stones, tufts and crystals. They hold on to a point in the ground and go when that point is dug away. */
+/** Draws the stones, tufts and crystals that the world reports for every chunk. */
 export class Props {
   readonly group = new Group();
-  private readonly kinds: Kind[] = [];
-  private readonly byChunk = new Map<number, [kind: Kind, i: number][]>();
-  private readonly planet: Planet;
+  private readonly kinds: Record<Thing, Kind>;
+  private readonly chunks = new Map<number, Placed[]>();
 
   constructor(
-    world: World,
     skylight: Skylight,
     private readonly debris: Debris,
   ) {
-    this.planet = world.planet;
-    const random = seeded(9);
-    const direction = (): Vector3 => new Vector3(random() - 0.5, random() - 0.5, random() - 0.5).normalize();
     const material = (color: number, options: object = {}): MeshStandardMaterial =>
       skylit(new MeshStandardMaterial({ color, roughness: 0.9, flatShading: true, ...options }), skylight, 'props');
-
-    const outside = (): [Vector3, Vector3] => {
-      const d = direction();
-      return [d.clone().multiplyScalar(56), d.multiplyScalar(30)];
-    };
-    this.scatter(new IcosahedronGeometry(1, 0), material(0x8a8a92), Rock.Stone, 1500, outside, [Rock.Turf, Rock.Stone, Rock.Sand], () => {
-      const size = 0.08 + 0.34 * random() ** 4;
-      return new Vector3(size * (0.8 + random() * 0.6), size * (0.5 + random() * 0.5), size);
-    });
-    this.scatter(tuft(), material(0x9aa566), Rock.Turf, 2600, outside, [Rock.Turf], () => {
-      const size = 0.5 + random() * 0.7;
-      return new Vector3(size, size * (0.7 + random() * 0.6), size);
-    });
-    const inside = (): [Vector3, Vector3] => {
-      const from = direction().multiplyScalar(15 + random() * 23);
-      return [from, from.clone().addScaledVector(direction(), 14)];
-    };
     const crystal = material(0x49d8cc, { emissive: new Color(0x2fd6c6), emissiveIntensity: 0.35, roughness: 0.25 });
-    this.scatter(shard(), crystal, Rock.Crystal, 700, inside, [Rock.Crystal], () => {
-      const size = 0.12 + random() * 0.24;
-      return new Vector3(size, size * (3 + random() * 4), size);
-    });
+    this.kinds = {
+      [Thing.Stone]: this.kind(new IcosahedronGeometry(1, 0), material(0x8a8a92), Rock.Stone, 4000, (random) => {
+        const size = 0.08 + 0.34 * random() ** 4;
+        return new Vector3(size * (0.8 + random() * 0.6), size * (0.5 + random() * 0.5), size);
+      }),
+      [Thing.Tuft]: this.kind(tuft(), material(0x9aa566), Rock.Turf, 9000, (random) => {
+        const size = 0.5 + random() * 0.7;
+        return new Vector3(size, size * (0.7 + random() * 0.6), size);
+      }),
+      [Thing.Shard]: this.kind(shard(), crystal, Rock.Crystal, 5000, (random) => {
+        const size = 0.12 + random() * 0.24;
+        return new Vector3(size, size * (3 + random() * 4), size);
+      }),
+    };
   }
 
-  /** Removes what lost its root in the changed chunks. */
-  refresh(chunks: Iterable<number>): void {
-    for (const chunk of chunks) {
-      const held = this.byChunk.get(chunk);
-      if (!held) continue;
-      const left = held.filter(([kind, i]) => {
-        const { root, normal } = kind.roots[i];
-        if (this.planet.isGround(root)) return true;
-        kind.mesh.setMatrixAt(i, new Matrix4().makeScale(0, 0, 0));
-        kind.mesh.instanceMatrix.needsUpdate = true;
-        for (let chip = 0; chip < 5; chip++) this.debris.chip(root, normal, kind.rock, 3);
-        return false;
-      });
-      this.byChunk.set(chunk, left);
+  /** What stands in a chunk now. Things that were there a moment ago break. */
+  show(chunk: number, growths: Growth[]): void {
+    const nameOf = ({ thing, at, luck }: Growth): string => `${thing},${at.x},${at.y},${at.z},${luck}`;
+    const old = new Map((this.chunks.get(chunk) ?? []).map((placed) => [nameOf(placed.growth), placed]));
+    const now: Placed[] = [];
+    for (const growth of growths) {
+      const name = nameOf(growth);
+      const known = old.get(name);
+      old.delete(name);
+      const placed = known ?? this.place(growth);
+      if (placed) now.push(placed);
     }
+    for (const placed of old.values()) {
+      const { growth } = placed;
+      this.remove(placed);
+      for (let chip = 0; chip < 5; chip++) this.debris.chip(growth.at, growth.normal, this.kinds[growth.thing].rock, 3);
+    }
+    this.chunks.set(chunk, now);
   }
 
-  /** Shoots lines at the ground and puts a thing where they hit a fitting rock. */
-  private scatter(
-    geometry: BufferGeometry,
-    material: MeshStandardMaterial,
-    rock: Rock,
-    count: number,
-    line: () => [Vector3, Vector3],
-    on: Rock[],
-    size: () => Vector3,
-  ): void {
-    const mesh = new InstancedMesh(geometry, material, count);
+  hide(chunk: number): void {
+    for (const placed of this.chunks.get(chunk) ?? []) this.remove(placed);
+    this.chunks.delete(chunk);
+  }
+
+  private kind(geometry: BufferGeometry, material: MeshStandardMaterial, rock: Rock, most: number, size: Kind['size']): Kind {
+    const mesh = new InstancedMesh(geometry, material, most);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.frustumCulled = false;
-    const kind: Kind = { mesh, rock, roots: [] };
-    const turn = new Quaternion();
-    const spin = new Quaternion();
-    for (let tries = 0; kind.roots.length < count && tries < count * 30; tries++) {
-      const [from, to] = line();
-      if (this.planet.isGround(from)) continue;
-      const hit = this.planet.cast(from, to);
-      if (hit === null) continue;
-      const at = from.lerp(to, hit);
-      if (!on.includes(this.planet.rockAt(at))) continue;
-      const normal = this.planet.normal(at, new Vector3());
-      const root = at.clone().addScaledVector(normal, -0.3);
-      const i = kind.roots.push({ root, normal }) - 1;
-      const lean = new Vector3().randomDirection().multiplyScalar(0.35);
-      turn.setFromUnitVectors(UP, lean.add(normal).normalize()).multiply(spin.setFromAxisAngle(UP, tries));
-      mesh.setMatrixAt(i, new Matrix4().compose(at, turn, size()));
-      const chunk = this.chunkOf(root);
-      if (!this.byChunk.has(chunk)) this.byChunk.set(chunk, []);
-      this.byChunk.get(chunk)!.push([kind, i]);
-    }
-    mesh.count = kind.roots.length;
-    this.kinds.push(kind);
+    mesh.count = 0;
     this.group.add(mesh);
+    return { mesh, rock, size, free: Array.from({ length: most }, (_, i) => most - 1 - i) };
   }
 
-  private chunkOf({ x, y, z }: Vector3): number {
-    const [cx, cy, cz] = [x, y, z].map((w) => Math.floor(toCell(w) / CHUNK));
-    return cx + CHUNKS * (cy + CHUNKS * cz);
+  private place(growth: Growth): Placed | null {
+    const kind = this.kinds[growth.thing];
+    const slot = kind.free.pop();
+    if (slot === undefined) return null;
+    const random = seeded(growth.luck * 2 ** 32);
+    const lean = new Vector3(random() - 0.5, random() - 0.5, random() - 0.5).setLength(0.35);
+    const turn = new Quaternion().setFromUnitVectors(UP, lean.add(growth.normal).normalize());
+    turn.multiply(new Quaternion().setFromAxisAngle(UP, random() * 2 * Math.PI));
+    kind.mesh.count = Math.max(kind.mesh.count, slot + 1);
+    this.write(kind, slot, new Matrix4().compose(growth.at, turn, kind.size(random)));
+    return { growth, slot };
+  }
+
+  private remove({ growth, slot }: Placed): void {
+    const kind = this.kinds[growth.thing];
+    this.write(kind, slot, HIDDEN);
+    kind.free.push(slot);
+  }
+
+  private write({ mesh }: Kind, slot: number, matrix: Matrix4): void {
+    mesh.setMatrixAt(slot, matrix);
+    mesh.instanceMatrix.addUpdateRange(slot * 16, 16);
+    mesh.instanceMatrix.needsUpdate = true;
   }
 }
 

@@ -26,17 +26,22 @@ afterAll(async () => {
   await server.close();
 });
 
-/** Opens a planet and starts playing. Any error on the page fails the test. */
-export async function open(seed = 1): Promise<{ page: Page; errors: string[] }> {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+/** Opens a planet and waits until the robot stands on it. Any error on the page fails the test. */
+export async function open(place = '440-1', page?: Page): Promise<{ page: Page; errors: string[] }> {
+  page ??= await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
     if (['error', 'warning'].includes(message.type())) errors.push(message.text());
   });
-  await page.goto(`${server.resolvedUrls!.local[0]}#${seed}`);
-  await page.waitForSelector('.menu .play');
+  await page.goto(`${server.resolvedUrls!.local[0]}#${place}`);
+  await ready(page);
   return { page, errors };
+}
+
+/** Waits until the robot has ground around it. */
+export async function ready(page: Page): Promise<void> {
+  await page.waitForFunction(() => window.game?.isHere);
 }
 
 export async function play(page: Page): Promise<void> {
