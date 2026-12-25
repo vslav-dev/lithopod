@@ -10,9 +10,15 @@ Tech demo in the browser: a small diggable planet and a six-legged walking robot
 - Browser tests run after the others, one file at a time: two Chromes at once hang on a busy graphics card
 - `SHOTS=<existing dir> npx vitest run e2e` — also saves pictures of the scenes
 
-A push to `main` tests `src`, builds and publishes the demo to GitHub Pages: `.github/workflows/pages.yml`.
+A push to `main` tests `src`, builds and publishes to GitHub Pages: `.github/workflows/pages.yml`. The root project goes to `/lithopod/`, a frozen demo to `/lithopod/<version>/`.
 
 After every change: lint with 0 findings, types, tests.
+
+## Frozen demos
+
+`demos/<version>` is a finished demo kept as a separate project: own code, dependencies and checks. The root never imports from it, and changes in the root never touch it.
+
+- `demos/v0.1` — detailed diggable planet, six-legged walker, flowing rock
 
 ## Layers
 

@@ -23,10 +23,14 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: '**/package-lock.json'
       - run: npm ci
       # The browser tests need a graphics card, so they run only on the developer's computer.
       - run: npm test -- --project src
       - run: npm run build
+      # The frozen demo is a separate project with its own dependencies.
+      - run: npm ci && npm run build && cp -r dist ../../dist/v0.1
+        working-directory: demos/v0.1
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

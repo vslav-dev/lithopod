@@ -7,7 +7,7 @@ import tseslint from 'typescript-eslint';
 const PARENT_IMPORTS = { group: ['../*'], message: 'Use the @/ alias instead of a parent-relative import.' };
 
 export default defineConfig(
-  { ignores: ['dist/', 'node_modules/', 'eslint.config.js'] },
+  { ignores: ['demos/', 'dist/', 'node_modules/', 'eslint.config.js'] },
   {
     files: ['**/*.ts'],
     extends: [js.configs.recommended, ...tseslint.configs.recommendedTypeChecked],

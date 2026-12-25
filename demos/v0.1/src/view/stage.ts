@@ -1,0 +1,132 @@
+import {
+  ACESFilmicToneMapping,
+  LinearMipmapLinearFilter,
+  PCFShadowMap,
+  type PerspectiveCamera,
+  RGBFormat,
+  Scene,
+  ShaderMaterial,
+  type Texture,
+  UnsignedInt101111Type,
+  Vector2,
+  WebGLRenderer,
+  WebGLRenderTarget,
+} from 'three';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+
+/** Sharper than this costs frames and is hardly visible. */
+const SHARPEST = 1.5;
+const MOST_PIXELS = 4_000_000;
+/** The picture that glow is made from is this many times smaller. */
+const GLOW_SCALE = 4;
+
+const FULL_SCREEN = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }`;
+
+/** Keeps only what is brighter than a white wall in the sun. */
+function brightPass(scene: Texture): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { scene: { value: scene }, texel: { value: new Vector2() } },
+    vertexShader: FULL_SCREEN,
+    fragmentShader: `
+      uniform sampler2D scene;
+      uniform vec2 texel;
+      varying vec2 vUv;
+      void main() {
+        vec3 sum = vec3(0.0);
+        for (float y = -0.5; y < 1.0; y++)
+          for (float x = -0.5; x < 1.0; x++) sum += min(texture2D(scene, vUv + vec2(x, y) * texel * 2.0).rgb, vec3(12.0));
+        sum *= 0.25;
+        gl_FragColor = vec4(sum * smoothstep(1.0, 1.6, max(sum.r, max(sum.g, sum.b))), 1.0);
+      }`,
+  });
+}
+
+/** Adds glow from ever blurrier copies of the bright picture, then turns light into screen colours. */
+function finalPass(scene: Texture, bright: Texture): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { scene: { value: scene }, bright: { value: bright }, texel: { value: new Vector2() } },
+    vertexShader: FULL_SCREEN,
+    fragmentShader: `
+      uniform sampler2D scene, bright;
+      uniform vec2 texel;
+      varying vec2 vUv;
+      vec3 blurred(float level) {
+        vec2 reach = texel * exp2(level);
+        vec3 sum = textureLod(bright, vUv, level).rgb * 4.0;
+        for (float i = 0.0; i < 8.0; i++) {
+          float turn = i * 0.7854;
+          sum += textureLod(bright, vUv + vec2(cos(turn), sin(turn)) * reach, level).rgb;
+        }
+        return sum / 12.0;
+      }
+      void main() {
+        vec3 glow = blurred(1.0) * 0.30 + blurred(2.0) * 0.26 + blurred(3.0) * 0.22 + blurred(4.0) * 0.18 + blurred(5.0) * 0.14;
+        gl_FragColor = vec4(texture2D(scene, vUv).rgb + glow, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+/** Light beyond white in four bytes a pixel, half of what the usual half floats take. */
+const LIGHT = { format: RGBFormat, type: UnsignedInt101111Type };
+
+/** The canvas: renderer, scene and glow. */
+export class Stage {
+  readonly scene = new Scene();
+  readonly renderer: WebGLRenderer;
+  private readonly picture = new WebGLRenderTarget(1, 1, { ...LIGHT, samples: 4 });
+  private readonly bright = new WebGLRenderTarget(1, 1, {
+    ...LIGHT,
+    depthBuffer: false,
+    generateMipmaps: true,
+    minFilter: LinearMipmapLinearFilter,
+  });
+  private readonly pickBright = new FullScreenQuad(brightPass(this.picture.texture));
+  private readonly finish = new FullScreenQuad(finalPass(this.picture.texture, this.bright.texture));
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    private readonly camera: PerspectiveCamera,
+  ) {
+    this.renderer = new WebGLRenderer({ canvas, powerPreference: 'high-performance' });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.resize();
+    window.addEventListener('resize', this.resize);
+  }
+
+  render(): void {
+    const { renderer } = this;
+    renderer.setRenderTarget(this.picture);
+    renderer.render(this.scene, this.camera);
+    renderer.setRenderTarget(this.bright);
+    this.pickBright.render(renderer);
+    renderer.setRenderTarget(null);
+    this.finish.render(renderer);
+  }
+
+  private readonly resize = (): void => {
+    const { innerWidth, innerHeight } = window;
+    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(SHARPEST, window.devicePixelRatio, Math.sqrt(MOST_PIXELS / (innerWidth * innerHeight))));
+    this.renderer.setSize(innerWidth, innerHeight, false);
+    const { x: width, y: height } = this.renderer.getDrawingBufferSize(new Vector2());
+    const small = new Vector2(Math.ceil(width / GLOW_SCALE), Math.ceil(height / GLOW_SCALE));
+    this.picture.setSize(width, height);
+    this.bright.setSize(small.x, small.y);
+    this.uniform(this.pickBright, 'texel').set(1 / width, 1 / height);
+    this.uniform(this.finish, 'texel').set(1 / small.x, 1 / small.y);
+  };
+
+  private uniform(quad: FullScreenQuad, name: string): Vector2 {
+    return (quad.material as ShaderMaterial).uniforms[name].value as Vector2;
+  }
+}
