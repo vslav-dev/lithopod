@@ -11,6 +11,7 @@ import {
   HalfFloatType,
   MathUtils,
   Matrix4,
+  MaxEquation,
   Mesh,
   MeshBasicMaterial,
   NearestFilter,
@@ -21,17 +22,16 @@ import {
   RingGeometry,
   Scene,
   ShaderMaterial,
-  Sphere,
   Vector3,
   type WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { MapMode, tuning } from '@/config/tuning';
-import { CHUNK } from '@/world/grid';
-import type { Piece } from '@/world/rings';
+import { MapLight, MapMode, switches, tuning } from '@/config/tuning';
+import { LAYER_LINE } from './layers';
+import type { Looker } from './scan';
 
-/** The map is looked at from above at this angle, so that what is ahead is not hidden behind what is near. */
+/** A map that stays upright is looked at from above at this angle, so that what is ahead is not hidden behind what is near. */
 const TILT = MathUtils.degToRad(35);
 /** Distance from the eye to the middle of the ball, in its radii. This close, what is nearer is clearly bigger. */
 const AWAY = 2.3;
@@ -61,21 +61,26 @@ export function stance(mode: MapMode, { position, look, top }: Viewer, pole: Vec
 
 /**
  * A ball with the surfaces around the robot in it, as a radar would show them: rock is clear, its borders glow.
- * What is nearer to the eye is bigger, lighter and hides what is behind it; what is farther fades into violet.
+ * One side of the ball shines, the other one fades into violet. When the far side shines, whatever is in front of it is
+ * dim and lets it through; when the near side does, it hides what is behind it.
  */
-export class Hologram {
-  mode: MapMode = MapMode.Heading;
+export class Hologram implements Looker {
+  readonly group = new Scene();
+  readonly material = surfaceMaterial();
   private readonly camera = new PerspectiveCamera(2 * MathUtils.radToDeg(Math.asin(1 / AWAY)), 1);
-  private readonly ground = new Scene();
   /** The arrow and what stands around it: the horizon, the way up and the way north. */
   private readonly marks = new Scene();
   private readonly signs = new Group();
   private readonly arrow = new Mesh(dart(), new MeshBasicMaterial({ vertexColors: true, transparent: true, side: DoubleSide }));
-  private readonly meshes = new Map<number, Mesh<BufferGeometry, ShaderMaterial>>();
-  private readonly material = surfaceMaterial();
-  /** How near the first surface is in every pixel, from 0 at the back of the ball to 1. */
-  private readonly nearest = new WebGLRenderTarget(1, 1, { type: HalfFloatType, format: RedFormat, minFilter: NearestFilter, magFilter: NearestFilter });
-  private readonly nearestMaterial = nearestMaterial(this.material);
+  /** How close to the shining side the surfaces come in every pixel, from 0 at the dark side to 1. */
+  private readonly first = new WebGLRenderTarget(1, 1, {
+    type: HalfFloatType,
+    format: RedFormat,
+    minFilter: NearestFilter,
+    magFilter: NearestFilter,
+    depthBuffer: false,
+  });
+  private readonly firstMaterial = firstMaterial(this.material);
   private readonly picture = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 });
   private readonly ballMaterial = ballMaterial(this.picture);
   private readonly ball = new FullScreenQuad(this.ballMaterial);
@@ -87,7 +92,7 @@ export class Hologram {
     this.arrow.renderOrder = 1;
     this.signs.add(...makeSigns());
     this.marks.add(this.signs, this.arrow);
-    this.material.uniforms.nearest.value = this.nearest.texture;
+    this.material.uniforms.first.value = this.first.texture;
   }
 
   /** Takes a new place on the page, as the browser laid it out. */
@@ -95,48 +100,23 @@ export class Hologram {
     this.place = { x: left, y: window.innerHeight - bottom, size: width };
     const pixels = Math.ceil(width * renderer.getPixelRatio());
     this.picture.setSize(pixels, pixels);
-    this.nearest.setSize(pixels, pixels);
+    this.first.setSize(pixels, pixels);
     this.material.uniforms.pixels.value = pixels;
-  }
-
-  show({ key, level, corner, surface }: Piece): void {
-    this.hide(key);
-    if (level > 0 || !surface) return;
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(surface.positions, 3));
-    geometry.setAttribute('normal', new BufferAttribute(surface.normals, 3));
-    geometry.setAttribute('traits', new BufferAttribute(surface.traits, 4, true));
-    // Skirts hide gaps in solid ground; in clear ground they would be all one sees.
-    geometry.setIndex(new BufferAttribute(surface.indices.subarray(0, surface.skirt), 1));
-    geometry.boundingSphere = new Sphere(new Vector3().setScalar(CHUNK / 2), CHUNK);
-    const mesh = new Mesh(geometry, this.material);
-    mesh.matrixAutoUpdate = false;
-    mesh.matrix.setPosition(corner);
-    this.meshes.set(key, mesh);
-    this.ground.add(mesh);
-  }
-
-  hide(key: number): void {
-    const mesh = this.meshes.get(key);
-    if (!mesh) return;
-    mesh.geometry.dispose();
-    this.ground.remove(mesh);
-    this.meshes.delete(key);
   }
 
   /** Draws the ball over the finished picture. */
   render(renderer: WebGLRenderer, viewer: Viewer, time: number): void {
     this.aim(viewer);
-    const { ground, marks, camera } = this;
+    const { group, marks, camera } = this;
     const pulse = time % PULSE;
     this.material.uniforms.pulse.value = pulse;
     this.ballMaterial.uniforms.wave.value = pulse * SPEED;
-    ground.overrideMaterial = this.nearestMaterial;
-    renderer.setRenderTarget(this.nearest);
-    renderer.render(ground, camera);
-    ground.overrideMaterial = null;
+    group.overrideMaterial = this.firstMaterial;
+    renderer.setRenderTarget(this.first);
+    renderer.render(group, camera);
+    group.overrideMaterial = null;
     renderer.setRenderTarget(this.picture);
-    renderer.render(ground, camera);
+    renderer.render(group, camera);
     renderer.autoClear = false;
     renderer.render(marks, camera);
     renderer.setRenderTarget(null);
@@ -150,9 +130,11 @@ export class Hologram {
     const { camera, signs, arrow, material, pole } = this;
     const { position, look, top } = viewer;
     const range = tuning.mapRange;
-    const { ahead, up } = stance(this.mode, viewer, pole);
+    const { ahead, up } = stance(switches.mapMode, viewer, pole);
+    // A map that turns with the camera looks exactly where the camera does.
+    const tilt = switches.mapMode === MapMode.Look ? 0 : TILT;
     camera.up.copy(up);
-    camera.position.copy(position).addScaledVector(ahead, -Math.cos(TILT) * AWAY * range).addScaledVector(up, Math.sin(TILT) * AWAY * range);
+    camera.position.copy(position).addScaledVector(ahead, -Math.cos(tilt) * AWAY * range).addScaledVector(up, Math.sin(tilt) * AWAY * range);
     camera.lookAt(position);
     camera.near = (AWAY - 1) * range;
     camera.far = (AWAY + 1) * range;
@@ -160,6 +142,7 @@ export class Hologram {
     material.uniforms.range.value = range;
     material.uniforms.middle.value = AWAY * range;
     material.uniforms.height.value = position.length();
+    material.uniforms.side.value = switches.mapLight === MapLight.Near ? 1 : -1;
 
     const zenith = position.clone().normalize();
     const north = pole.clone().projectOnPlane(zenith).normalize();
@@ -172,17 +155,17 @@ export class Hologram {
   }
 }
 
-/** `vNear` is 1 at the front of the ball and 0 at its back, `vAway` is the way from the robot, both in the ball's radii. */
+/** `vShine` is 1 at the shining side of the ball and 0 at the dark one, `vAway` is the way from the robot in the ball's radii. */
 const VERTEX = `
-  uniform float range, middle;
+  uniform float range, middle, side;
   attribute vec4 traits;
   varying vec3 vAt, vNormal, vAway;
-  varying float vUnder, vHeight, vNear;
+  varying float vUnder, vHeight, vShine;
   void main() {
     vec4 at = modelViewMatrix * vec4(position, 1.0);
     vAt = at.xyz;
     vAway = (at.xyz + vec3(0.0, 0.0, middle)) / range;
-    vNear = 0.5 + 0.5 * vAway.z;
+    vShine = 0.5 + 0.5 * side * vAway.z;
     vNormal = normalMatrix * normal;
     vUnder = traits.y;
     vHeight = length((modelMatrix * vec4(position, 1.0)).xyz);
@@ -194,38 +177,37 @@ function surfaceMaterial(): ShaderMaterial {
     uniforms: {
       range: { value: 1 },
       middle: { value: 1 },
+      side: { value: 1 },
       height: { value: 0 },
       pulse: { value: 0 },
-      nearest: { value: null },
+      first: { value: null },
       pixels: { value: 1 },
     },
     vertexShader: VERTEX,
     fragmentShader: `
       uniform float range, height, pulse, pixels;
-      uniform sampler2D nearest;
+      uniform sampler2D first;
       varying vec3 vAt, vNormal, vAway;
-      varying float vUnder, vHeight, vNear;
+      varying float vUnder, vHeight, vShine;
+      ${LAYER_LINE}
       void main() {
         float away = length(vAway);
         if (away > 1.0) discard;
         vec3 eye = -normalize(vAt);
-        vec3 side = normalize(vNormal);
-        side *= sign(dot(side, eye));
-        /* From -1 at the front to 1 at the back; the middle, where the robot is, keeps the plain colours. */
-        float depth = clamp(1.2 * (1.0 - 2.0 * vNear), -1.0, 1.0);
-        float behind = max(0.0, texture2D(nearest, gl_FragCoord.xy / pixels).r - vNear);
+        vec3 facing = normalize(vNormal);
+        facing *= sign(dot(facing, eye));
+        /* From -1 at the shining side to 1 at the dark one; the middle, where the robot is, keeps the plain colours. */
+        float depth = clamp(1.2 * (1.0 - 2.0 * vShine), -1.0, 1.0);
+        float after = max(0.0, texture2D(first, gl_FragCoord.xy / pixels).r - vShine);
 
         /* A wall seen from its edge is bright, so a passage looks like a pipe. */
-        float edge = pow(1.0 - dot(side, eye), 2.5);
+        float edge = pow(1.0 - dot(facing, eye), 2.5);
         float level = vHeight / ${STEP.toFixed(1)};
-        float width = fwidth(level);
-        float thick = 1.0 - 0.55 * depth;
-        float line = 1.0 - smoothstep(0.6 * thick, 1.6 * thick, abs(fract(level - 0.5) - 0.5) / width);
-        line *= 1.0 - smoothstep(0.15, 0.5, width);
+        float line = layerLine(level, fwidth(level), 1.0 - 0.55 * depth);
         float light = 0.05 + 0.75 * edge + 0.28 * line;
-        /* The first wall of a passage has a body, lit from above and from the left. */
-        float lamp = max(0.0, dot(side, vec3(-0.5, 0.74, 0.45)));
-        light += vUnder * (0.05 + 0.2 * lamp) * exp(-14.0 * behind);
+        /* The wall closest to the shining side has a body, lit from above and from the left. */
+        float lamp = max(0.0, dot(facing, vec3(-0.5, 0.74, 0.45)));
+        light += vUnder * (0.05 + 0.2 * lamp) * exp(-14.0 * after);
 
         /* The pulse runs from the robot, lights up what it meets and leaves an afterglow. */
         float since = pulse - away / ${SPEED.toFixed(2)};
@@ -235,13 +217,13 @@ function surfaceMaterial(): ShaderMaterial {
         light *= mix(1.0, 0.55, away) * (1.0 - smoothstep(0.86, 1.0, away));
         /* What is lower than the robot is darker. */
         light *= mix(0.65, 1.15, smoothstep(-0.7, 0.7, (vHeight - height) / range));
-        light *= exp2(-1.35 * depth) * exp(-2.5 * behind);
+        light *= exp2(-1.35 * depth) * exp(-2.5 * after);
 
         /* Green under the open sky, blue below the ground. */
         vec3 here = mix(vec3(0.35, 1.0, 0.72), vec3(0.16, 0.55, 1.0), vUnder);
-        vec3 front = mix(vec3(0.7, 1.0, 0.55), vec3(0.6, 0.95, 1.0), vUnder);
-        vec3 back = mix(vec3(0.02, 0.75, 0.5), vec3(0.45, 0.26, 1.0), vUnder);
-        gl_FragColor = vec4(mix(here, depth < 0.0 ? front : back, abs(depth)) * light, 1.0);
+        vec3 bright = mix(vec3(0.7, 1.0, 0.55), vec3(0.6, 0.95, 1.0), vUnder);
+        vec3 dim = mix(vec3(0.02, 0.75, 0.5), vec3(0.45, 0.26, 1.0), vUnder);
+        gl_FragColor = vec4(mix(here, depth < 0.0 ? bright : dim, abs(depth)) * light, 1.0);
       }`,
     side: DoubleSide,
     blending: AdditiveBlending,
@@ -250,19 +232,25 @@ function surfaceMaterial(): ShaderMaterial {
   });
 }
 
-/** Writes how near the first surface is. It shares its numbers with the material of the surfaces. */
-function nearestMaterial({ uniforms }: ShaderMaterial): ShaderMaterial {
+/** Keeps the greatest `vShine` of a pixel. It shares its numbers with the material of the surfaces. */
+function firstMaterial({ uniforms }: ShaderMaterial): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { range: uniforms.range, middle: uniforms.middle },
+    uniforms: { range: uniforms.range, middle: uniforms.middle, side: uniforms.side },
     vertexShader: VERTEX,
     fragmentShader: `
       varying vec3 vAway;
-      varying float vNear;
+      varying float vShine;
       void main() {
         if (length(vAway) > 1.0) discard;
-        gl_FragColor = vec4(vNear);
+        gl_FragColor = vec4(vShine);
       }`,
     side: DoubleSide,
+    blending: CustomBlending,
+    blendEquation: MaxEquation,
+    blendSrc: OneFactor,
+    blendDst: OneFactor,
+    depthTest: false,
+    depthWrite: false,
   });
 }
 

@@ -1,9 +1,9 @@
 import { type Rock, ROCKS } from '@/config/rocks';
-import { DEFAULTS, KNOBS, MAP_MODES, type MapMode, SIZES, tuning, type TuningKey } from '@/config/tuning';
+import { DEFAULTS, KNOBS, SIZES, type Switch, SWITCHES, switches, tuning, type TuningKey } from '@/config/tuning';
 import type { Haul } from '@/world/drill';
 import type { Place } from './address';
 import type { Coordinates } from './compass';
-import { rockIcon } from './icons';
+import { ECHO_ICON, rockIcon } from './icons';
 import { saveSettings } from './settings';
 
 const KEYS: [keys: string, action: string][] = [
@@ -15,7 +15,7 @@ const KEYS: [keys: string, action: string][] = [
   ['Пробел', 'прыжок, в воздухе W A S D — сопла'],
   ['Колесо', 'камера ближе и дальше'],
   ['R', 'вернуться на старт'],
-  ['V', 'как поворачивается карта'],
+  ['V', 'эхо: пещеры видны сквозь породу'],
   ['M', 'звук'],
   ['Esc', 'пауза и меню'],
 ];
@@ -24,6 +24,7 @@ const IDEAS = [
   'Пробури тоннель в земле: свод держится. Но местами в ней попадается рыхлая, она осыплется.',
   'Копай песок: яма засыпается, глубоко не уйти.',
   'Пробури шахту, смотри вниз и иди: робот спустится по стенам. Копать можно до самого ядра.',
+  'Пошли эхо и копай к пещере, которую оно покажет.',
   'Зайди в пещеру. Кристаллы светятся, в стенах спрятан песок.',
   'Прыгни с горы и подруливай соплами.',
   'Обрежь кусок скалы со всех сторон: он рассыплется щебнем.',
@@ -39,7 +40,7 @@ export interface MenuActions {
   open: (place: Place) => Promise<void>;
   /** Throws away everything dug on this planet. */
   restart: () => Promise<void>;
-  /** A slider was moved. */
+  /** A slider or a switch was moved. */
   tuned: () => void;
 }
 
@@ -67,8 +68,8 @@ export class Hud {
   /** The place for the map: the game draws it there. */
   private readonly map = make('div', 'map');
   private readonly place = make('div', 'place');
-  private readonly mapMode = make('div', 'mode');
   private readonly cargo = make('div', 'cargo');
+  private readonly echo = make('div', 'echo cell', `${ECHO_ICON}<b>V</b><span>Эхо</span>`);
   private readonly written = new Map<HTMLElement, string>();
   private readonly outputs = new Map<TuningKey, () => void>();
 
@@ -80,8 +81,8 @@ export class Hud {
     this.buildMenu();
     this.trouble.hidden = true;
     const scope = make('div', 'scope');
-    scope.append(this.map, this.place, this.mapMode);
-    root.replaceChildren(this.aim, this.cave, scope, this.cargo, this.loading, this.menu, this.trouble);
+    scope.append(this.map, this.place);
+    root.replaceChildren(this.aim, this.cave, scope, this.cargo, this.echo, this.loading, this.menu, this.trouble);
   }
 
   showMenu(visible: boolean): void {
@@ -97,10 +98,11 @@ export class Hud {
     return this.map.getBoundingClientRect();
   }
 
-  /** Says for a moment how the map turns now. */
-  showMapMode(mode: MapMode): void {
-    // A new element starts to fade from the beginning.
-    this.mapMode.replaceChildren(make('p', '', MAP_MODES.find((one) => one.mode === mode)!.label));
+  /** Marks what is chosen on every switch of the menu. */
+  private showSwitches(): void {
+    for (const button of this.menu.querySelectorAll<HTMLElement>('.switches button')) {
+      button.classList.toggle('now', switches[button.dataset.key as Switch['key']] === button.dataset.value);
+    }
   }
 
   /** Something the player has to know: the game is not kept or the planet stopped. */
@@ -128,6 +130,12 @@ export class Hud {
     this.write(this.place, `<h2>${name}</h2><p>${degrees(north, 'с. ш.', 'ю. ш.')} · ${degrees(east, 'в. д.', 'з. д.')}</p>`);
   }
 
+  /** The cell fills up while the echo charges and lights up when it is ready. */
+  showEcho(charge: number): void {
+    this.echo.style.setProperty('--level', `${Math.round(charge * 100)}%`);
+    this.echo.classList.toggle('lit', charge === 1);
+  }
+
   /** Every load in its own cell, filled the higher the more there is of it. `next` goes out first. */
   showCargo(hopper: Haul, next: Rock | null): void {
     const cells = [...hopper]
@@ -135,7 +143,7 @@ export class Hud {
       .map(([rock, volume]) => {
         const { name, color } = ROCKS[rock];
         const style = `--rock:#${color.toString(16).padStart(6, '0')};--level:${Math.round(100 - 100 * 2 ** (-volume / HALF))}%`;
-        return `<div class="${rock === next ? 'next' : ''}" style="${style}">${rockIcon(rock)}<b>${Math.round(volume)} м³</b><span>${name}</span></div>`;
+        return `<div class="cell${rock === next ? ' lit' : ''}" style="${style}">${rockIcon(rock)}<b>${Math.round(volume)} м³</b><span>${name}</span></div>`;
       });
     this.write(this.cargo, cells.join(''));
   }
@@ -158,7 +166,7 @@ export class Hud {
         <h3>Управление</h3>
         <div class="list">${KEYS.map(([keys, action]) => `<div><kbd>${keys}</kbd>${action}</div>`).join('')}</div>
         <h3>Карта</h3>
-        <p>Стрелка — ты, смотрит туда же, куда бур. Синее — ходы и пещеры, зелёное — поверхность. Светлое ближе, фиолетовое дальше. Белый конус — верх, красный — север.</p>
+        <p>Стрелка — ты, смотрит туда же, куда бур. Синее — ходы и пещеры, зелёное — поверхность. Светлое дальше, фиолетовое ближе, справа можно наоборот. Белый конус — верх, красный — север.</p>
       </section>
       <section>
         <h3>Подобрать ощущение</h3>
@@ -167,7 +175,21 @@ export class Hud {
         <h3>Планета № ${this.planet.seed}</h3>
         <div class="row sizes">${SIZES.map(({ radius, label }) => `<button data-radius="${radius}"${radius === this.planet.radius ? ' class="now"' : ''}>${label}</button>`).join('')}</div>
         <div class="row"><button class="another">Другая планета</button><button class="restart">Начать эту заново</button></div>
+      </section>
+      <section class="switches">
+        ${SWITCHES.map(({ key, label, options }) => `
+        <h3>${label}</h3>
+        <div class="row">${options.map(({ value, label: name }) => `<button data-key="${key}" data-value="${value}">${name}</button>`).join('')}</div>`).join('')}
       </section>`;
+    for (const button of this.menu.querySelectorAll<HTMLElement>('.switches button')) {
+      button.addEventListener('click', () => {
+        Object.assign(switches, { [button.dataset.key!]: button.dataset.value });
+        this.showSwitches();
+        saveSettings();
+        this.actions.tuned();
+      });
+    }
+    this.showSwitches();
     const knobs = this.menu.querySelector('.knobs')!;
     for (const { key, label, min, max, step } of KNOBS) {
       const row = make('label', '', `<span>${label}</span><output></output><input type="range" min="${min}" max="${max}" step="${step}" />`);

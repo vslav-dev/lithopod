@@ -28,6 +28,8 @@ export class Terrain {
     detail: Data3DTexture,
   ) {
     this.material = groundMaterial(skylight, detail, this.brush);
+    // First of all: the echo asks what the ground hides.
+    this.group.renderOrder = -2;
   }
 
   show({ key, level, corner, surface }: Piece): void {

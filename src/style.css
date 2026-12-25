@@ -124,22 +124,6 @@ body {
   opacity: 0.8;
 }
 
-.mode p {
-  margin: 8px 0 0;
-  font-size: 13px;
-  animation: fade 3.5s forwards;
-}
-
-@keyframes fade {
-  70% {
-    opacity: 1;
-  }
-
-  100% {
-    opacity: 0;
-  }
-}
-
 .cargo {
   position: absolute;
   bottom: 20px;
@@ -148,7 +132,24 @@ body {
   gap: 10px;
 }
 
-.cargo div {
+.echo {
+  position: absolute;
+  right: 22px;
+  bottom: 20px;
+}
+
+.echo path {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+
+.echo circle {
+  fill: #fff;
+}
+
+.cell {
   display: grid;
   justify-items: center;
   width: 78px;
@@ -156,11 +157,11 @@ body {
   opacity: 0.8;
 }
 
-.cargo .next {
+.cell.lit {
   opacity: 1;
 }
 
-.cargo svg {
+.cell svg {
   width: 64px;
   margin-bottom: 6px;
   /* Filled like a flask, with a bright line on top. */
@@ -168,39 +169,39 @@ body {
   clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
 }
 
-.cargo polygon {
+.cell polygon {
   fill: var(--rock);
   stroke: var(--light);
   stroke-width: 0.8;
   stroke-linejoin: round;
 }
 
-.cargo .light {
+.cell .light {
   fill: color-mix(in srgb, var(--rock) 62%, #e8f8ff);
 }
 
-.cargo .dark {
+.cell .dark {
   fill: color-mix(in srgb, var(--rock) 58%, #06182e);
 }
 
-.cargo .frame {
+.cell .frame {
   fill: none;
   stroke: var(--line);
   stroke-width: 2;
 }
 
-.cargo .next .frame {
+.cell.lit .frame {
   stroke: var(--light);
   stroke-width: 3.5;
 }
 
-.cargo b {
+.cell b {
   color: #fff;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.cargo span {
+.cell span {
   font-size: 11px;
   line-height: 1.2;
 }
@@ -240,6 +241,15 @@ kbd {
 
 .menu section:first-child {
   width: 460px;
+}
+
+.menu .switches {
+  align-self: start;
+  width: 300px;
+}
+
+.switches button {
+  flex: auto;
 }
 
 .menu h1 {

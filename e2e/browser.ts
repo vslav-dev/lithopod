@@ -52,3 +52,20 @@ export async function play(page: Page): Promise<void> {
 export const shot = async (page: Page, name: string): Promise<void> => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
+
+/** Share of pixels in the middle of the picture that are plain black or plain white: broken shaders leave nothing else. */
+export async function blank(page: Page): Promise<number> {
+  const picture = (await page.screenshot({ clip: { x: 200, y: 200, width: 800, height: 500 } })).toString('base64');
+  return page.evaluate(async (data) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const pen = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+    pen.drawImage(image, 0, 0);
+    const pixels = pen.getImageData(0, 0, image.width, image.height).data;
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const sum = pixels[i] + pixels[i + 1] + pixels[i + 2];
+      if (sum < 6 || sum > 759) count++;
+    }
+    return (count * 4) / pixels.length;
+  }, picture);
+}

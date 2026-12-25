@@ -1,14 +1,16 @@
 import { Vector3 } from 'three';
 import { Rock } from '@/config/rocks';
-import { MAP_MODES, tuning } from '@/config/tuning';
+import { tuning } from '@/config/tuning';
 import { type Drive, HULL, Robot } from '@/robot/robot';
 import { Beam } from '@/view/beam';
 import { CameraRig } from '@/view/camera';
 import { detailTexture } from '@/view/detail';
 import { Debris } from '@/view/debris';
+import { Echo } from '@/view/echo';
 import { Hologram } from '@/view/hologram';
 import { Props } from '@/view/props';
 import { RobotView } from '@/view/robot-view';
+import { Scan } from '@/view/scan';
 import { Sky } from '@/view/sky';
 import { Skylight } from '@/view/skylit';
 import { Stage } from '@/view/stage';
@@ -23,7 +25,6 @@ import { Compass } from './compass';
 import type { Hud, Screen } from './hud';
 import { Input } from './input';
 import { Link } from './link';
-import { loadMapMode, saveMapMode } from './settings';
 import { Sound } from './sound';
 import type { Pose } from './storage';
 
@@ -59,6 +60,7 @@ export class Game {
   readonly camera: CameraRig;
   readonly stage: Stage;
   readonly map: Hologram;
+  readonly echo: Echo;
   readonly link: Link;
   hopper: Haul = new Map();
   /** The robot stands in the world: false before it appears for the first time and while it is on its way. */
@@ -69,6 +71,7 @@ export class Game {
   private readonly compass: Compass;
   private readonly sound = new Sound();
   private readonly terrain: Terrain;
+  private readonly scan: Scan;
   private readonly skylight: Skylight;
   private readonly sky: Sky;
   private readonly walker: RobotView;
@@ -109,12 +112,13 @@ export class Game {
     this.debris = new Debris(this.mirror, this.skylight);
     this.props = new Props(this.skylight, this.debris);
     this.camera = new CameraRig(this.mirror, this.robot);
+    this.echo = new Echo(this.skylight);
 
     this.stage = new Stage(canvas, this.camera.camera);
-    const parts = [this.sky, this.terrain, this.walker, this.beam, this.debris, this.props];
+    const parts = [this.sky, this.terrain, this.walker, this.beam, this.debris, this.props, this.echo];
     this.stage.scene.add(...parts.map(({ group }) => group), this.sky.light, this.sky.light.target);
     this.map = new Hologram(north);
-    this.map.mode = loadMapMode();
+    this.scan = new Scan([this.map, this.echo]);
     this.placeMap();
     window.addEventListener('resize', () => this.refresh());
     this.input = new Input(canvas, (code) => this.press(code), (playing) => {
@@ -177,15 +181,7 @@ export class Game {
     if (code === 'Space') this.jump = true;
     if (code === 'KeyR') this.goHome();
     if (code === 'KeyM') this.sound.toggle();
-    if (code === 'KeyV') this.turnMap();
-  }
-
-  private turnMap(): void {
-    const now = MAP_MODES.findIndex(({ mode }) => mode === this.map.mode);
-    const { mode } = MAP_MODES[(now + 1) % MAP_MODES.length];
-    this.map.mode = mode;
-    this.hud.showMapMode(mode);
-    saveMapMode(mode);
+    if (code === 'KeyV' && this.isHere && this.echo.send(this.robot.position)) this.sound.ping();
   }
 
   private placeMap(): void {
@@ -219,14 +215,14 @@ export class Game {
   private receive(news: News): void {
     for (const key of news.hidden) {
       this.terrain.hide(key);
-      this.map.hide(key);
+      this.scan.hide(key);
       // Keys of the finest pieces are the keys of their chunks.
       this.mirror.drop(key);
       this.props.hide(key);
     }
     for (const piece of news.shown) {
       this.terrain.show(piece);
-      this.map.show(piece);
+      this.scan.show(piece);
       if (!piece.cells) continue;
       this.mirror.put(chunkOf(piece), piece.cells);
       this.props.show(chunkOf(piece), piece.growths);
@@ -311,6 +307,7 @@ export class Game {
     const { input, robot } = this;
     const drive: Drive = {
       look: this.camera.look,
+      top: this.camera.top,
       ahead: Math.min(this.wayAhead(), input.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp'])),
       aside: input.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']),
       haste: input.isHeld('ShiftLeft') || input.isHeld('ShiftRight') ? RUN : 1,
@@ -368,6 +365,7 @@ export class Game {
     if (aim) terrain.brush.centre.value.copy(aim.point);
     terrain.cull(camera.camera.position);
     this.debris.update(dt, window.innerHeight);
+    this.echo.update(dt);
     this.sky.follow(camera.camera.position, robot.position);
 
     if (input.playing) this.sound.start();
@@ -377,6 +375,7 @@ export class Game {
     this.showCave(depth);
     this.hud.showPlace(depth, this.compass.at(robot.position));
     this.hud.showCargo(this.hopper, nextLoad(this.hopper));
+    this.hud.showEcho(this.echo.charge);
     this.stage.render();
     if (this.isHere) this.map.render(this.stage.renderer, { position: robot.position, look: camera.look, top: camera.top }, this.time);
   }

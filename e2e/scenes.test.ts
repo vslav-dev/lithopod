@@ -2,7 +2,7 @@ import type { Page } from 'playwright-core';
 import { expect, test } from 'vitest';
 import { Rock } from '@/config/rocks';
 import { HallKind } from '@/world/halls';
-import { open, play, ready, shot } from './browser';
+import { blank, open, play, ready, shot } from './browser';
 
 /** Puts the robot on the nearest place where the ground is made of the given rock. */
 async function goTo(page: Page, rock: Rock): Promise<void> {
@@ -168,6 +168,46 @@ test.concurrent.each([[[Grotto, Dome, Gallery, Rift]], [[Well, Geode, Needles, H
     await shot(page, `41-${kind}-aside`);
     const under = await page.evaluate(() => window.game.formula.topAt(window.game.robot.position.clone().normalize()) - window.game.robot.position.length());
     expect(under).toBeGreaterThan(10);
+  }
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+test.concurrent('an echo shows caves through the rock, then has to charge', async () => {
+  const { page, errors } = await open('4400-1');
+  await play(page);
+  const charge = (): Promise<number> => page.evaluate(() => window.game.echo.charge);
+  const { width, height } = page.viewportSize()!;
+  const middle = { x: width * 0.2, y: height * 0.2, width: width * 0.5, height: height * 0.6 };
+  for (const [name, down] of [['surface', 260], [Dome, -60]] as const) {
+    if (name === Dome) await goToHall(page, name);
+    await look(page, 0, down);
+    await page.waitForTimeout(2500);
+    // The frames stop and time goes by hand, otherwise the wave would be gone before the picture is taken.
+    await page.evaluate(() => window.game.stage.renderer.setAnimationLoop(null));
+    const wait = (seconds: number): Promise<void> =>
+      page.evaluate((dt) => {
+        window.game.echo.update(dt);
+        window.game.refresh();
+      }, seconds);
+    await wait(60);
+    const before = await page.screenshot({ clip: middle });
+    await shot(page, `70-echo-${name}-before`);
+    await page.keyboard.press('KeyV');
+    expect(await charge()).toBe(0);
+    for (const [i, seconds] of [0.35, 0.5, 0.8, 1.6, 2].entries()) {
+      await wait(seconds);
+      await shot(page, `7${i + 1}-echo-${name}`);
+      if (name === 'surface') expect(await blank(page)).toBeLessThan(0.02);
+      if (i === 2) expect((await page.screenshot({ clip: middle })).equals(before)).toBe(false);
+    }
+    // Too early.
+    await page.keyboard.press('KeyV');
+    expect(await charge()).toBeGreaterThan(0.3);
+    await wait(12);
+    expect(await charge()).toBe(1);
+    expect((await page.screenshot({ clip: middle })).equals(before)).toBe(true);
+    await page.evaluate(() => window.game.run());
   }
   expect(errors).toEqual([]);
   await page.close();

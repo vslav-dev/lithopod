@@ -76,7 +76,9 @@ export class RobotView {
 
     this.turret.position.copy(position).addScaledVector(up, 0.5).addScaledVector(forward, 0.12);
     const toAim = aim.clone().sub(this.turret.position).normalize();
-    const pose = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(new Vector3(), toAim.clone().negate(), up));
+    // Straight down or up the hull's own up says nothing about how to turn, its forward does.
+    const top = up.clone().addScaledVector(forward, -toAim.dot(up));
+    const pose = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(new Vector3(), toAim.clone().negate(), top));
     this.turret.quaternion.slerp(pose, 1 - Math.exp(-18 * dt));
     const barrel = FORWARD.clone().applyQuaternion(this.turret.quaternion);
     this.muzzle.copy(this.turret.position).addScaledVector(barrel, 0.95);

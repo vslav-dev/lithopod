@@ -21,7 +21,7 @@ const expectSame = (one: Vector3, two: Vector3): void => expect(one.distanceTo(t
 
 describe('how the map stands', () => {
   test('in every mode its two directions are square', () => {
-    for (const { mode } of MAP_MODES) {
+    for (const { value: mode } of MAP_MODES) {
       for (const rise of [-Math.PI / 2, -1, 0, 0.7, Math.PI / 2]) {
         const { ahead, up } = stance(mode, viewer(0.8, rise), POLE);
         expect(ahead.length()).toBeCloseTo(1);

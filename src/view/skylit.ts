@@ -9,14 +9,19 @@ import {
 } from 'three';
 import { type Light, LIGHT_SIDE, LIGHT_SPAN, skyAt } from '@/world/daylight';
 import { CRYSTAL_TINT } from './crystal';
+import { LAYER_LINE } from './layers';
 
-/** Light that everything on the planet shares: the sun, and the cube around the robot that knows the caves. */
+/** Light that everything on the planet shares: the sun, the cube around the robot that knows the caves, and the wave of an echo. */
 export class Skylight {
   readonly uniforms: {
     daylight: { value: Data3DTexture };
     lightCorner: { value: Vector3 };
     sun: { value: Vector3 };
     coreRadius: { value: number };
+    /** Where the wave started, how far it has run and how far it is heard, m. */
+    echoCentre: { value: Vector3 };
+    echoRun: { value: number };
+    echoRange: { value: number };
   };
   private light: Light = { corner: new Vector3(), data: new Uint8Array(LIGHT_SIDE ** 3 * 2) };
 
@@ -28,7 +33,15 @@ export class Skylight {
     texture.format = RGFormat;
     texture.minFilter = texture.magFilter = LinearFilter;
     texture.unpackAlignment = 1;
-    this.uniforms = { daylight: { value: texture }, lightCorner: { value: this.light.corner }, sun: { value: sun }, coreRadius: { value: coreRadius } };
+    this.uniforms = {
+      daylight: { value: texture },
+      lightCorner: { value: this.light.corner },
+      sun: { value: sun },
+      coreRadius: { value: coreRadius },
+      echoCentre: { value: new Vector3() },
+      echoRun: { value: 0 },
+      echoRange: { value: 1 },
+    };
   }
 
   show(light: Light): void {
@@ -83,13 +96,14 @@ export function skylit(material: MeshStandardMaterial, skylight: Skylight, key: 
       'common',
       `
       uniform mediump sampler3D daylight;
-      uniform vec3 lightCorner, sun;
-      uniform float coreRadius;
+      uniform vec3 lightCorner, sun, echoCentre;
+      uniform float coreRadius, echoRun, echoRange;
       varying vec3 vPlace;
       float closedIn = 0.0;
       float buried = 0.0;
       float sunShare = 1.0;
-      ${CRYSTAL_TINT}`,
+      ${CRYSTAL_TINT}
+      ${LAYER_LINE}`,
     );
     shader.fragmentShader = insertAfter(
       shader.fragmentShader,
@@ -113,6 +127,13 @@ export function skylit(material: MeshStandardMaterial, skylight: Skylight, key: 
         ambient += vec3(1.0, 0.28, 0.06) * 1.3 * smoothstep(coreRadius + 8.0, coreRadius, length(vPlace));
         ambient += vec3(0.010, 0.013, 0.018);
         totalEmissiveRadiance += diffuseColor.rgb * ambient * (1.0 - closedIn);
+        // The front of an echo; behind it the layers of height shine for a moment.
+        float heard = length(vPlace - echoCentre);
+        // Never below zero: kilometres ahead of the wave the powers below would overflow.
+        float tail = max(0.0, echoRun - heard);
+        float level = length(vPlace);
+        float wave = 0.9 * exp(-2.5 * tail) + 0.12 * exp(-0.35 * tail) + 0.5 * exp(-0.12 * tail) * layerLine(level, fwidth(level), 0.8);
+        totalEmissiveRadiance += vec3(0.15, 0.6, 1.0) * step(heard, echoRun) * wave * (1.0 - smoothstep(0.6, 1.0, heard / echoRange));
       }`,
     );
     shader.fragmentShader = replace(

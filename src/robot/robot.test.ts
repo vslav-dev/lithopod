@@ -48,6 +48,7 @@ class Rig {
   readonly ground: Ground;
   readonly robot: Robot;
   readonly look = new Vector3();
+  readonly top = new Vector3();
   ahead = 0;
   haste = 1;
   jump = false;
@@ -65,12 +66,13 @@ class Rig {
     const hit = world.planet.cast(top, at.clone().setLength(world.topAt(at) - 40)) ?? 0;
     this.robot.place(at, top.length() - 60 * hit + tuning.ride, ahead);
     this.look.copy(ahead);
+    this.top.copy(ahead);
   }
 
   run(seconds: number, each?: () => void): void {
     for (let t = 0; t < seconds; t += DT) {
       each?.();
-      this.robot.step(DT, { look: this.look, ahead: this.ahead, aside: 0, haste: this.haste, jump: this.jump, working: this.working });
+      this.robot.step(DT, { look: this.look, top: this.top, ahead: this.ahead, aside: 0, haste: this.haste, jump: this.jump, working: this.working });
       this.jump = false;
       this.clock += DT;
       if (this.clock < TICK) continue;
@@ -332,4 +334,18 @@ test('steers with its thrusters in the air, but not on the ground', () => {
   expect(steered.thrust).toBeGreaterThan(5);
   expect(steered.way).toBeGreaterThan(2);
   expect(steered.fastest).toBeLessThan(tuning.speed + 1);
+});
+
+test('turns and walks where the top of the screen points while the driver looks straight down', () => {
+  const rig = rigAtStart(world(1));
+  const { robot, look, top } = rig;
+  const from = robot.position.clone();
+  const way = robot.right.clone();
+  rig.ahead = 1;
+  rig.run(3, () => {
+    look.copy(robot.up).negate();
+    top.copy(way);
+  });
+  expect(robot.forward.dot(way)).toBeGreaterThan(0.95);
+  expect(robot.position.clone().sub(from).dot(way)).toBeGreaterThan(5);
 });

@@ -40,7 +40,7 @@ export const KNOBS: Knob[] = [
   { key: 'cameraTilt', label: 'Наклон камеры за роботом', min: 0, max: 1, step: 0.05 },
   { key: 'mouse', label: 'Чувствительность мыши', min: 0.3, max: 3, step: 0.1 },
   // Farther than 80 m from the robot the ground is not drawn in full detail.
-  { key: 'mapRange', label: 'Охват карты, м', min: 20, max: 75, step: 5 },
+  { key: 'mapRange', label: 'Охват карты и эха, м', min: 20, max: 75, step: 5 },
 ];
 
 /** Radii of the planets on offer, m. The code works for any radius from 100 m to 8 km. */
@@ -52,17 +52,41 @@ export const SIZES = [
 
 /** What the map does when the player turns. */
 export const MapMode = {
-  /** Turns left and right, up stays up. */
-  Heading: 'heading',
   /** Turns and tilts: what is ahead on the screen is ahead on the map. */
   Look: 'look',
+  /** Turns left and right, up stays up. */
+  Heading: 'heading',
   /** Stands still with the north ahead, only the arrow turns. */
   Fixed: 'fixed',
 } as const;
 export type MapMode = (typeof MapMode)[keyof typeof MapMode];
 
-export const MAP_MODES: { mode: MapMode; label: string }[] = [
-  { mode: MapMode.Heading, label: 'Карта поворачивается за взглядом, верх всегда вверху' },
-  { mode: MapMode.Look, label: 'Карта поворачивается и наклоняется за взглядом' },
-  { mode: MapMode.Fixed, label: 'Карта неподвижна, север впереди' },
+export const MAP_MODES: { value: MapMode; label: string }[] = [
+  { value: MapMode.Look, label: 'Полностью за камерой' },
+  { value: MapMode.Heading, label: 'За камерой, верх вверху' },
+  { value: MapMode.Fixed, label: 'Неподвижно, север впереди' },
+];
+
+/** What shines on the map; the opposite side is dark. */
+export const MapLight = {
+  /** Dim walls in front do not hide what is behind them. */
+  Far: 'far',
+  Near: 'near',
+} as const;
+export type MapLight = (typeof MapLight)[keyof typeof MapLight];
+
+export const SWITCH_DEFAULTS: { mapMode: MapMode; mapLight: MapLight } = { mapMode: MapMode.Look, mapLight: MapLight.Far };
+
+/** Choices of the player as they are now, next to the numbers in `tuning`. */
+export const switches = { ...SWITCH_DEFAULTS };
+
+export interface Switch {
+  key: keyof typeof switches;
+  label: string;
+  options: { value: string; label: string }[];
+}
+
+export const SWITCHES: Switch[] = [
+  { key: 'mapMode', label: 'Поворот карты', options: MAP_MODES },
+  { key: 'mapLight', label: 'Светлое на карте', options: [{ value: MapLight.Far, label: 'Дальнее' }, { value: MapLight.Near, label: 'Ближнее' }] },
 ];

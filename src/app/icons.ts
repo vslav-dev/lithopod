@@ -41,7 +41,12 @@ const FACES: Partial<Record<Rock, [shade: Shade, corners: string][]>> = {
   ],
 };
 
-export const rockIcon = (rock: Rock): string => {
-  const faces = (FACES[rock] ?? []).map(([shade, corners]) => `<polygon class="${shade}" points="${corners}"/>`);
-  return `<svg viewBox="0 0 64 72">${faces.join('')}<polygon class="frame" points="32,1 63,18.5 63,53.5 32,71 1,53.5 1,18.5"/></svg>`;
-};
+/** A picture in the frame that all cells share. */
+const cell = (picture: string): string =>
+  `<svg viewBox="0 0 64 72">${picture}<polygon class="frame" points="32,1 63,18.5 63,53.5 32,71 1,53.5 1,18.5"/></svg>`;
+
+export const rockIcon = (rock: Rock): string =>
+  cell((FACES[rock] ?? []).map(([shade, corners]) => `<polygon class="${shade}" points="${corners}"/>`).join(''));
+
+/** Waves that run up from a dot. */
+export const ECHO_ICON = cell('<circle cx="32" cy="50" r="3.5"/><path d="M24 42a11 11 0 0 1 16 0M18 35a20 20 0 0 1 28 0M12 28a29 29 0 0 1 40 0"/>');

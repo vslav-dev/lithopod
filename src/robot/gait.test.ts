@@ -29,7 +29,7 @@ const goOn = (): void => void drive.look.crossVectors(new Vector3(1, 0, 0), robo
 beforeEach(() => {
   robot = new Robot(ball);
   robot.place(new Vector3(0, 1, 0), RADIUS + tuning.ride, new Vector3(0, 0, 1));
-  drive = { look: new Vector3(0, 0, 1), ahead: 0, aside: 0, haste: 1, jump: false, working: false };
+  drive = { look: new Vector3(0, 0, 1), top: new Vector3(0, 1, 0), ahead: 0, aside: 0, haste: 1, jump: false, working: false };
   run(1);
 });
 

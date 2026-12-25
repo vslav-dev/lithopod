@@ -102,6 +102,25 @@ export class Sound {
     this.burst(520, 1.5, 0.16, 0.35);
   }
 
+  /** A sonar: a clear tone that comes back again and again, each time weaker. */
+  ping(): void {
+    if (!this.context) return;
+    const { context } = this;
+    for (let back = 0; back < 4; back++) {
+      const at = context.currentTime + 0.45 * back;
+      const wave = context.createOscillator();
+      wave.frequency.setValueAtTime(1180, at);
+      wave.frequency.exponentialRampToValueAtTime(1020, at + 1.2);
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0.001, at);
+      gain.gain.exponentialRampToValueAtTime(0.25 * 0.4 ** back, at + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, at + 1.2);
+      wave.connect(gain).connect(this.master);
+      wave.start(at);
+      wave.stop(at + 1.25);
+    }
+  }
+
   private voice(type: BiquadFilterType, frequency: number, sharp: number): Voice {
     const context = this.context!;
     const source = context.createBufferSource();

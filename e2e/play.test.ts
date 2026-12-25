@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { open, play, ready, shot } from './browser';
+import { blank, open, play, ready, shot } from './browser';
 
 test('opens the menu, plays, walks, drills, pours and keeps the game', async () => {
   const { page, errors } = await open('4400-1');
@@ -226,29 +226,60 @@ test('the menu can be read to the end in a low window', async () => {
   await page.close();
 });
 
-test('the map turns in three ways and remembers the last one', async () => {
+test('the map turns in three ways', async () => {
   const { page, errors } = await open('440-1');
-  const mode = () => page.evaluate(() => window.game.map.mode);
   const { x, y, width, height } = (await page.locator('.map').boundingBox())!;
   expect(x + width).toBeGreaterThan(1400);
   expect(y).toBeLessThan(40);
   expect(width).toBe(height);
-  await play(page);
-  expect(await mode()).toBe('heading');
-  const pictures: string[] = [];
   await page.evaluate(() => window.game.camera.turn(900, 0));
-  for (const [name, text] of [['look', 'наклоняется'], ['fixed', 'север'], ['heading', 'верх всегда вверху']]) {
-    await page.keyboard.press('KeyV');
-    expect(await mode()).toBe(name);
-    expect(await page.textContent('.mode p')).toContain(text);
-    await page.waitForTimeout(100);
+  const pictures: string[] = [];
+  for (const name of ['За камерой, верх вверху', 'Неподвижно, север впереди', 'Полностью за камерой']) {
+    await page.click(`.switches button:text("${name}")`);
     pictures.push((await page.screenshot({ clip: { x, y, width, height } })).toString('base64'));
   }
   expect(new Set(pictures).size).toBe(3);
-  await page.keyboard.press('KeyV');
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+test('with the mouse at its lowest the camera and the map look exactly at the centre of the planet', async () => {
+  const { page, errors } = await open('4400-1');
+  await play(page);
+  // Degrees between the look and the way to the centre, and how long up on the screen is: at the pole of the look it used to vanish.
+  const miss = () =>
+    page.evaluate(() => {
+      const { camera, robot } = window.game;
+      return { angle: (camera.look.angleTo(robot.position.clone().negate()) * 180) / Math.PI, top: camera.top.length() };
+    });
+  await page.evaluate(() => window.game.camera.turn(0, 5000));
+  for (let i = 0; i < 4; i++) {
+    await page.evaluate(() => window.game.camera.turn(700, 0));
+    await page.waitForTimeout(1200);
+    const { angle, top } = await miss();
+    expect(angle).toBeLessThan(0.3);
+    expect(top).toBeCloseTo(1);
+  }
+  await shot(page, '09-straight-down');
+  // Sunlit ground from edge to edge.
+  expect(await blank(page)).toBeLessThan(0.02);
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+test('the switches of the menu show up at once and are remembered', async () => {
+  const { page, errors } = await open('440-1');
+  const chosen = () => page.locator('.switches .now').allTextContents();
+  expect(await chosen()).toEqual(['Полностью за камерой', 'Дальнее']);
+  await page.waitForTimeout(1500);
+  const frame = () => page.evaluate(() => window.game.stage.renderer.info.render.frame);
+  const before = await frame();
+  await page.click('.switches button:text("Ближнее")');
+  await page.click('.switches button:text("Неподвижно")');
+  expect(await frame()).toBeGreaterThan(before);
   await page.reload();
   await ready(page);
-  expect(await mode()).toBe('look');
+  expect(await chosen()).toEqual(['Неподвижно, север впереди', 'Ближнее']);
   expect(errors).toEqual([]);
   await page.close();
 });

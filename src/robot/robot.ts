@@ -23,6 +23,8 @@ const DODGE_SPEED = 2.5;
 export interface Drive {
   /** Where the driver looks, a unit world direction. */
   look: Vector3;
+  /** Up on the driver's screen: it tells where ahead is when the driver looks straight down. */
+  top: Vector3;
   /** −1…1: back and forth along the look. */
   ahead: number;
   /** −1…1: left and right of the look. */
@@ -102,7 +104,7 @@ export class Robot implements Motion {
     this.gait.update(dt, this);
     this.legs.forEach(({ foot }, i) => this.footSpeeds[i].subVectors(foot, this.footSpeeds[i]).divideScalar(dt));
     this.weigh();
-    this.turn(dt, drive.look);
+    this.turn(dt, drive);
     this.push(dt, drive);
     this.steer(dt, drive);
     this.position.addScaledVector(this.velocity, dt);
@@ -135,7 +137,7 @@ export class Robot implements Motion {
    * The hull lies in the plane of the places where its feet stand or are about to stand, leaning towards the ground.
    * Feet that only touch, as on a ceiling, do not count: the hull turns upright and the robot lets go.
    */
-  private turn(dt: number, look: Vector3): void {
+  private turn(dt: number, drive: Drive): void {
     const stands = this.stands().filter(({ hold }) => hold > 0.3);
     const target = a.copy(this.position).normalize();
     if (stands.length >= 3) {
@@ -157,8 +159,8 @@ export class Robot implements Motion {
     this.up.lerp(target.normalize(), 1 - Math.exp(-(stands.length >= 3 ? 7 : 2.5) * dt));
     this.squareUp();
 
-    c.copy(look).addScaledVector(this.up, -look.dot(this.up));
-    const angle = c.lengthSq() > 0.01 ? Math.atan2(b.crossVectors(this.forward, c).dot(this.up), this.forward.dot(c)) : 0;
+    this.along(drive, c);
+    const angle = Math.atan2(b.crossVectors(this.forward, c).dot(this.up), this.forward.dot(c));
     // The look may jump, the hull follows at a pace the feet can keep up with.
     const wanted = clamp(angle * 6, -tuning.turn, tuning.turn);
     this.turning += clamp(wanted - this.turning, -TURN_PUSH * dt, TURN_PUSH * dt);
@@ -226,13 +228,20 @@ export class Robot implements Motion {
   }
 
   /** Where to go: along the ground, or right where the driver looks when there is only a hole below. */
-  private course({ look, ahead, aside }: Drive, out: Vector3): Vector3 {
-    const along = b.copy(look).addScaledVector(this.up, -look.dot(this.up));
-    if (along.lengthSq() < 0.01) along.copy(this.forward);
-    along.normalize();
+  private course(drive: Drive, out: Vector3): Vector3 {
+    const { look, ahead, aside } = drive;
+    const along = this.along(drive, b);
     const side = c.crossVectors(along, this.up);
     out.copy(this.braced ? look : along).multiplyScalar(ahead).addScaledVector(side, aside);
     return out.lengthSq() > 1 ? out.normalize() : out;
+  }
+
+  /** Ahead of the driver along the ground. */
+  private along({ look, top }: Drive, out: Vector3): Vector3 {
+    const rise = look.dot(this.up);
+    out.copy(look).addScaledVector(this.up, -rise);
+    if (out.lengthSq() < 0.01) out.copy(top).multiplyScalar(-Math.sign(rise)).addScaledVector(this.up, Math.sign(rise) * top.dot(this.up));
+    return out.normalize();
   }
 
   /** Distance from the hull centre to the ground along ±up, or null when it is farther than `limit`. */
