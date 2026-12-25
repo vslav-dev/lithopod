@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { beforeEach, expect, test } from 'vitest';
+import { Rock } from '@/config/rocks';
 import { tuning } from '@/config/tuning';
 import { Planet } from '@/world/planet';
 import { ball as ballOf } from '@/world/testing';
@@ -124,4 +125,148 @@ test('a robot left alone shifts its feet one by one, a drilling one does not', (
   steps = 0;
   run(8, () => (steps += robot.footfalls.length));
   expect(steps).toBe(0);
+});
+
+const turns = [60, 120, 144, 0].flatMap((hz) => [1, 1.7].map((haste) => ({ hz, haste })));
+
+test.each(turns)('every leg finishes its steps through a turn at $hz Hz and speed factor $haste', ({ hz, haste }) => {
+  Object.assign(drive, { ahead: 1, haste });
+  run(2, goOn);
+  const airborne = robot.legs.map(() => 0);
+  let longest = 0;
+  let gap = 0;
+  for (const yaw of [2.4, 0, -2.4, 0]) {
+    const steps = robot.legs.map(() => 0);
+    let frame = 0;
+    let elapsed = 0;
+    while (elapsed < 4) {
+      const dt = 1 / (hz || [60, 144, 90][frame++ % 3]);
+      elapsed += dt;
+      drive.look.applyAxisAngle(robot.up, yaw * dt).projectOnPlane(robot.up).normalize();
+      robot.step(dt, drive);
+      robot.legs.forEach((leg, i) => {
+        if (robot.footfalls.some(({ at }) => at.equals(leg.foot))) steps[i]++;
+        airborne[i] = leg.planted ? 0 : airborne[i] + dt;
+        longest = Math.max(longest, airborne[i]);
+        if (leg.planted) gap = Math.max(gap, leg.joints[5].distanceTo(leg.foot));
+      });
+    }
+    expect(longest).toBeLessThan(0.45);
+    expect(gap).toBeLessThan(0.05);
+    if (!yaw) {
+      expect(Math.min(...steps)).toBeGreaterThan(5);
+      expect(robot.velocity.length()).toBeGreaterThan(tuning.speed * haste * 0.9);
+    } else {
+      expect(robot.velocity.length()).toBeLessThan(tuning.speed * haste);
+      expect(Math.abs(robot.turning)).toBeGreaterThan(1.5);
+    }
+  }
+});
+
+test('running takes several steps to stop and a reversal preserves momentum', () => {
+  Object.assign(drive, { ahead: 1, haste: 1.7 });
+  run(2, goOn);
+  const from = robot.position.clone();
+  const along = robot.velocity.clone().normalize();
+  drive.ahead = 0;
+  let steps = 0;
+  run(1.5, () => (steps += robot.footfalls.length));
+  expect(robot.position.clone().sub(from).dot(along)).toBeGreaterThan(2);
+  expect(steps).toBeGreaterThanOrEqual(3);
+  expect(robot.velocity.length()).toBeLessThan(0.15);
+  drive.ahead = 1;
+  run(2, goOn);
+  const before = robot.velocity.clone().normalize();
+  drive.look.negate();
+  run(0.15);
+  expect(robot.velocity.dot(before)).toBeGreaterThan(4);
+  run(3);
+  expect(robot.velocity.dot(before)).toBeLessThan(-5);
+});
+
+test.each([60, 120])('loose rock slips under load and weak gravity extends braking at %i Hz', (hz) => {
+  const gravity = tuning.gravity;
+  const stop = (rock: Rock, g: number): number => {
+    tuning.gravity = g;
+    const walker = new Robot(new Planet(ballOf(RADIUS, rock, 6)));
+    walker.place(new Vector3(0, 1, 0), RADIUS + tuning.ride, new Vector3(0, 0, 1));
+    drive.ahead = 0;
+    drive.haste = 1;
+    const tick = (): void => {
+      drive.look.crossVectors(new Vector3(1, 0, 0), walker.up).normalize();
+      walker.step(1 / hz, drive);
+    };
+    for (let i = 0; i < hz; i++) tick();
+    const slipping = (): number => walker.legs.filter((leg) => leg.slip > 0).length;
+    expect(slipping()).toBe(0);
+    drive.ahead = 1;
+    const feet = walker.legs.map((leg) => leg.foot.clone());
+    tick();
+    if (rock === Rock.Sand) {
+      expect(slipping()).toBe(1);
+      const index = walker.legs.findIndex((leg) => leg.slip > 0);
+      expect(walker.legs[index].foot.clone().sub(feet[index]).dot(drive.look)).toBeLessThan(0);
+    }
+    for (let i = 0; i < 2 * hz; i++) tick();
+    const start = walker.position.clone();
+    walker.velocity.copy(drive.look).multiplyScalar(3.6);
+    drive.ahead = 0;
+    let forwardSlip = false;
+    for (let i = 0; i < 2 * hz; i++) {
+      const old = walker.legs.map((leg) => leg.foot.clone());
+      tick();
+      walker.legs.forEach((leg, k) => {
+        if (leg.slip && leg.foot.clone().sub(old[k]).dot(drive.look) > 0.001) forwardSlip = true;
+      });
+    }
+    expect(forwardSlip).toBe(rock === Rock.Sand);
+    expect(walker.velocity.length()).toBeLessThan(0.15);
+    return walker.position.distanceTo(start);
+  };
+  try {
+    const stone = stop(Rock.Stone, gravity);
+    expect(stop(Rock.Sand, gravity)).toBeGreaterThan(stone);
+    expect(stop(Rock.Stone, 3)).toBeGreaterThan(stone);
+  } finally {
+    tuning.gravity = gravity;
+  }
+});
+
+test.each([-1, 1])('sideways run %i, release sprint and reverse without losing a foot', (aside) => {
+  Object.assign(drive, { aside, haste: 1.7 });
+  run(2);
+  const side = robot.right.clone().multiplyScalar(aside);
+  expect(robot.velocity.dot(side)).toBeGreaterThan(8);
+  drive.haste = 1;
+  run(1);
+  expect(robot.velocity.dot(side)).toBeCloseTo(tuning.speed, 0);
+  drive.aside = 0;
+  drive.ahead = -1;
+  const before = robot.legs.map((leg) => leg.contacts);
+  run(3);
+  expect(robot.velocity.dot(robot.forward)).toBeLessThan(-5);
+  expect(robot.legs.every((leg, i) => leg.contacts > before[i])).toBe(true);
+});
+
+test('a missing landing is cancelled without a phantom footfall', () => {
+  const ground = new Planet(ballOf(RADIUS));
+  robot = new Robot(ground);
+  robot.place(drive.top, RADIUS + tuning.ride, drive.look);
+  run(1);
+  drive.ahead = 1;
+  for (let i = 0; i < 60 && !robot.legs.some((leg) => leg.goal && leg.swing > 0.5); i++) robot.step(DT, drive);
+  const leg = robot.legs.find((foot) => foot.goal && foot.swing > 0.5)!;
+  const target = leg.goal!.point.clone();
+  const contacts = leg.contacts;
+  const { x, y, z } = target.clone().floor();
+  for (let i = x - 1; i <= x + 1; i++) {
+    for (let j = y - 1; j <= y + 1; j++) {
+      for (let k = z - 1; k <= z + 1; k++) ground.set(i, j, k, 0, 0, 0);
+    }
+  }
+  run(1, () => {
+    expect(robot.footfalls.some(({ at }) => at.equals(target))).toBe(false);
+    if (leg.stand) expect(leg.stand.point.equals(target)).toBe(false);
+  });
+  expect(leg.contacts).toBeGreaterThan(contacts);
 });

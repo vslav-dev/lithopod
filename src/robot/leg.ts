@@ -43,18 +43,24 @@ export interface Leg {
   readonly normal: Vector3;
   /** Direction of the last segment, from the tip up. */
   readonly ankle: Vector3;
-  /** Where the foot stands or is about to stand. */
+  /** Only a contact carrying weight. */
   stand: Foothold | null;
   /** On the ground: not swinging and not hanging. */
-  planted: boolean;
+  readonly planted: boolean;
   /** Progress of the step: negative while it waits its moment, 1 when there is no step. */
   swing: number;
   swingTime: number;
   /** Height of the step, m. */
   lift: number;
   readonly from: Vector3;
-  /** Where the step is heading: follows the chosen foothold without jumps. */
-  readonly aim: Vector3;
+  readonly original: Vector3;
+  /** World-space landing, separate from the current support. */
+  goal: Foothold | null;
+  /** Per-leg landing count and accumulated slip time on this contact. */
+  contacts: number;
+  slip: number;
+  /** Relative share of the hull weight. */
+  load: number;
   /** Turn of the bent leg around the line to its foot, which keeps the joints out of the walls. */
   twist: number;
 }
@@ -67,12 +73,18 @@ export const newLeg = (azimuth: number): Leg => ({
   normal: new Vector3(0, 1, 0),
   ankle: new Vector3(0, 1, 0),
   stand: null,
-  planted: false,
+  get planted() {
+    return this.stand !== null;
+  },
   swing: 1,
   swingTime: 0.2,
   lift: 0,
   from: new Vector3(),
-  aim: new Vector3(),
+  original: new Vector3(),
+  goal: null,
+  contacts: 0,
+  slip: 0,
+  load: 0,
   twist: 0,
 });
 
@@ -108,6 +120,16 @@ export function poseLeg(leg: Leg, body: Frame, planet: Field, trail: Vector3, dt
   target.copy(leg.normal).addScaledVector(way.normalize(), 0.45 + 4 * stretched).addScaledVector(way.copy(trail).multiplyScalar(0.05).clampLength(0, 0.7), 1);
   leg.ankle.lerp(target.normalize(), 1 - Math.exp(-22 * dt)).normalize();
   heel.copy(leg.foot).addScaledVector(leg.ankle, TARSUS);
+
+  // Keep the last segment inside the reachable cone even during a fast change of normal.
+  if (heel.distanceToSquared(root) > STRAIGHT ** 2) {
+    way.subVectors(root, leg.foot);
+    const distance = way.length();
+    const cosine = Math.min(1, (distance ** 2 + TARSUS ** 2 - STRAIGHT ** 2) / (2 * distance * TARSUS));
+    way.normalize();
+    leg.ankle.projectOnPlane(way).setLength(Math.sqrt(1 - cosine ** 2)).addScaledVector(way, cosine).normalize();
+    heel.copy(leg.foot).addScaledVector(leg.ankle, TARSUS);
+  }
 
   axis.subVectors(heel, root);
   const arch = bendArch(axis.length());

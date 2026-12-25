@@ -1,6 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import type { Motion } from './gait';
-import type { Frame, Leg } from './leg';
+import { type Frame, HIP, type Leg, outward, REACH } from './leg';
 
 const { smoothstep } = MathUtils;
 
@@ -61,8 +61,11 @@ export class Body implements Frame {
 
     const planted = legs.filter((leg) => leg.planted);
     const sway = new Vector3();
-    for (const { foot } of planted) sway.addScaledVector(foot, 1 / planted.length);
-    if (planted.length > 0) sway.sub(position).addScaledVector(up, -sway.dot(up)).multiplyScalar(0.1).clampLength(0, 0.12);
+    const weight = planted.reduce((sum, leg) => sum + leg.load, 0);
+    if (weight > 0) {
+      for (const { foot, load } of planted) sway.addScaledVector(foot, load / weight);
+      sway.sub(position).addScaledVector(up, -sway.dot(up)).multiplyScalar(0.1).clampLength(0, 0.12);
+    }
 
     const push = velocity.clone().sub(this.velocity).divideScalar(dt).clampLength(0, 30);
     this.velocity.copy(velocity);
@@ -76,7 +79,12 @@ export class Body implements Frame {
     const recoil = working ? -0.08 + 0.02 * Math.sin(this.time * 61) : 0;
     this.shift.speed.addScaledVector(up, -0.16 * steps);
     this.shift.pull(sway.addScaledVector(up, height).addScaledVector(look, recoil), dt);
-    this.shift.value.clampLength(0, 0.4);
+    let room = 0.4;
+    for (const leg of planted) {
+      const hip = outward(motion, leg.azimuth, sway).multiplyScalar(HIP).add(position);
+      room = Math.min(room, Math.max(0, REACH - hip.distanceTo(leg.foot)));
+    }
+    this.shift.value.clampLength(0, room);
     this.tilt.pull(lean, dt);
     this.settle(motion);
   }

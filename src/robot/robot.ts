@@ -2,16 +2,15 @@ import { MathUtils, Vector3 } from 'three';
 import { ROCKS } from '@/config/rocks';
 import { tuning } from '@/config/tuning';
 import type { Field } from '@/world/field';
+import { accelerate, ENOUGH } from './traction';
 import { Body } from './body';
-import { BELOW, type Footfall, Gait, type Motion } from './gait';
-import { type Foothold, type Leg, poseLeg } from './leg';
+import { BELOW, type Footfall, Gait, type Motion, STANCE } from './gait';
+import { type Foothold, type Leg, poseLeg, REACH } from './leg';
 
 const { clamp, lerp } = MathUtils;
 
 /** Hull radius for collisions, m. */
 export const HULL = 0.72;
-/** This many well-placed feet carry the whole weight: fewer than a tripod has. */
-const ENOUGH = 2.4;
 /** The hull speeds up its turn no faster than this, rad/s². */
 const TURN_PUSH = 14;
 
@@ -43,6 +42,7 @@ const c = new Vector3();
 /** A walker that holds on with its feet: the gait finds places to stand and the hull follows them. */
 export class Robot implements Motion {
   readonly position = new Vector3();
+  readonly desired = new Vector3();
   readonly velocity = new Vector3();
   readonly up = new Vector3(0, 1, 0);
   readonly forward = new Vector3(0, 0, 1);
@@ -86,6 +86,8 @@ export class Robot implements Motion {
   place(direction: Vector3, height: number, ahead: Vector3): void {
     this.position.copy(direction).setLength(height);
     this.velocity.set(0, 0, 0);
+    this.desired.set(0, 0, 0);
+    this.braced = false;
     this.up.copy(direction).normalize();
     this.forward.copy(ahead);
     this.turning = this.airborne = this.support = this.dodge = 0;
@@ -98,14 +100,17 @@ export class Robot implements Motion {
   step(dt: number, drive: Drive): void {
     this.landing = 0;
     this.airborne = Math.max(0, this.airborne - dt);
-    this.rest = drive.ahead || drive.aside ? 0 : this.rest + dt;
+    this.rest = drive.ahead || drive.aside || this.velocity.length() > 0.3 || Math.abs(this.turning) > 0.2 ? 0 : this.rest + dt;
     this.working = drive.working;
     this.legs.forEach(({ foot }, i) => this.footSpeeds[i].copy(foot));
-    this.gait.update(dt, this);
-    this.legs.forEach(({ foot }, i) => this.footSpeeds[i].subVectors(foot, this.footSpeeds[i]).divideScalar(dt));
-    this.weigh();
+    this.gait.checkContacts();
     this.turn(dt, drive);
-    this.push(dt, drive);
+    const floor = this.distanceTo(-1, tuning.ride + BELOW);
+    this.plan(drive, floor);
+    this.gait.update(dt, this);
+    this.weigh();
+    this.push(dt, drive, floor);
+    this.legs.forEach(({ foot }, i) => this.footSpeeds[i].subVectors(foot, this.footSpeeds[i]).divideScalar(dt));
     this.steer(dt, drive);
     this.position.addScaledVector(this.velocity, dt);
     this.keepOut();
@@ -134,7 +139,7 @@ export class Robot implements Motion {
   }
 
   /**
-   * The hull lies in the plane of the places where its feet stand or are about to stand, leaning towards the ground.
+   * The hull lies in the plane of the places where its feet stand, leaning towards the ground.
    * Feet that only touch, as on a ceiling, do not count: the hull turns upright and the robot lets go.
    */
   private turn(dt: number, drive: Drive): void {
@@ -162,22 +167,33 @@ export class Robot implements Motion {
     this.along(drive, c);
     const angle = Math.atan2(b.crossVectors(this.forward, c).dot(this.up), this.forward.dot(c));
     // The look may jump, the hull follows at a pace the feet can keep up with.
-    const wanted = clamp(angle * 6, -tuning.turn, tuning.turn);
+    const limit = tuning.turn / Math.max(1, this.velocity.length() / 6);
+    const wanted = this.gait.turnLimit(this, clamp(angle * 6, -limit, limit));
     this.turning += clamp(wanted - this.turning, -TURN_PUSH * dt, TURN_PUSH * dt);
     this.forward.applyAxisAngle(this.up, this.turning * dt);
     this.squareUp();
   }
 
-  private push(dt: number, drive: Drive): void {
+  /** Plan once so that feet and hull use the same course and speed. */
+  private plan(drive: Drive, floor: number | null): void {
+    const stands = this.stands();
+    this.braced = floor === null && stands.length > 0;
+    const pace = stands.length > 0 ? stands.reduce((sum, { rock }) => sum + ROCKS[rock].pace, 0) / stands.length : 1;
+    const speed = tuning.speed * drive.haste * pace * (this.braced ? 0.7 : 1);
+    const turnSpeed = Math.abs(this.turning) * STANCE;
+    const reach = Math.max(...this.legs.map((leg) => leg.stand ? leg.foot.distanceTo(leg.joints[0]) : 0));
+    const room = 1 - 0.5 * MathUtils.smoothstep(reach, REACH - 0.3, REACH);
+    // Straight travel and sweeping the outer feet share a stride budget.
+    const paceLimit = Math.max(3, 11 - turnSpeed);
+    const limit = Math.min(paceLimit, speed / (1 + 0.12 * this.turning ** 2)) * room;
+    this.course(drive, this.desired).multiplyScalar(speed).clampLength(0, limit);
+  }
+
+  private push(dt: number, drive: Drive, floor: number | null): void {
     const { position, velocity, up, support } = this;
     const stands = this.stands();
-    const floor = this.distanceTo(-1, tuning.ride + BELOW);
     const roof = this.distanceTo(1, 2.5);
-    this.braced = floor === null && stands.length > 0;
-
-    const pace = stands.length > 0 ? stands.reduce((sum, { rock }) => sum + ROCKS[rock].pace, 0) / stands.length : 1;
-    const wish = this.course(drive, a).multiplyScalar(tuning.speed * drive.haste * pace * (this.braced ? 0.7 : 1));
-
+    const wish = a.copy(this.desired);
     this.heading.copy(wish).normalize();
     // A drilling robot does not climb over the rock, it waits until the rock gives way.
     this.dodge = this.working ? 0 : this.dodge * Math.exp(-2.5 * dt);
@@ -185,7 +201,7 @@ export class Robot implements Motion {
     const rise = velocity.dot(up);
     const across = b.copy(velocity).addScaledVector(up, -rise);
     const wishRise = wish.dot(up);
-    across.lerp(wish.addScaledVector(up, -wishRise), 1 - Math.exp(-9 * dt * support));
+    accelerate(this.planet, this, this.legs, across, wish.addScaledVector(up, -wishRise), this.braced, dt);
 
     const overFeet = stands.length > 0 ? stands.reduce((sum, { point }) => sum + c.subVectors(position, point).dot(up), 0) / stands.length : tuning.ride;
     let climb = rise;
@@ -203,7 +219,10 @@ export class Robot implements Motion {
     velocity.copy(across).addScaledVector(up, climb);
     velocity.addScaledVector(c.copy(position).normalize(), -tuning.gravity * (1 - support) * dt);
     if (drive.jump && support > 0.5) {
-      velocity.addScaledVector(c.copy(position).normalize().add(up).normalize(), tuning.jump);
+      // Jump vertically on level ground, pushing away from steep faces.
+      const sky = c.copy(position).normalize();
+      const wall = 1 - Math.max(0, sky.dot(up));
+      velocity.addScaledVector(sky.addScaledVector(up, wall).normalize(), tuning.jump);
       this.airborne = 0.3;
     }
   }

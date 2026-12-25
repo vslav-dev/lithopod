@@ -292,3 +292,38 @@ test('says so when the world breaks', async () => {
   expect(await page.textContent('.trouble')).toContain('Планета остановилась');
   await page.close();
 });
+
+test('all feet resume stepping after sprinting through a camera turn', async () => {
+  const { page, errors } = await open();
+  try {
+    await play(page);
+    await page.keyboard.down('ShiftLeft');
+    await page.keyboard.down('w');
+    await page.waitForFunction(() => window.game.robot.velocity.length() > 4);
+    const peak = await page.evaluate(async () => {
+      const { robot } = window.game;
+      let fastest = 0;
+      const start = performance.now();
+      let last = start;
+      while (last - start < 1600) {
+        const now = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+        const movementX = Math.round(Math.min(50, now - last));
+        window.dispatchEvent(new MouseEvent('mousemove', { movementX }));
+        fastest = Math.max(fastest, Math.abs(robot.turning));
+        last = now;
+      }
+      return fastest;
+    });
+    expect(peak).toBeGreaterThan(1);
+    await shot(page, '70-running-turn');
+    const counts = await page.evaluate(() => window.game.robot.legs.map((leg) => leg.contacts));
+    await page.waitForFunction((before) => window.game.robot.legs.every((leg, i) => leg.contacts >= before[i] + 2), counts);
+    await shot(page, '71-running-straight');
+    await page.keyboard.up('w');
+    await page.keyboard.up('ShiftLeft');
+    await page.waitForFunction(() => window.game.robot.velocity.length() < 0.3);
+    expect(errors).toEqual([]);
+  } finally {
+    await page.close();
+  }
+});
