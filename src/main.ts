@@ -9,6 +9,10 @@ loadSettings();
 
 const hud = new Hud(document.querySelector<HTMLElement>('#hud')!, place, {
   play: () => game.play(),
+  goHome: () => {
+    game.goHome();
+    game.play();
+  },
   // Leaving a planet saves it first.
   open: async (next) => {
     await game.link.save();

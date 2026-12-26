@@ -7,7 +7,7 @@ import { Formula } from '@/world/formula';
 import { FULL, indexAt, keyAt } from '@/world/grid';
 import { Ground, TICK } from '@/world/ground';
 import { Planet } from '@/world/planet';
-import { HULL, Robot } from './robot';
+import { HULL, type Pose, Robot } from './robot';
 
 const DT = 1 / 60;
 
@@ -46,7 +46,7 @@ class World {
 
 class Rig {
   readonly ground: Ground;
-  readonly robot: Robot;
+  robot: Robot;
   readonly look = new Vector3();
   readonly top = new Vector3();
   ahead = 0;
@@ -169,12 +169,11 @@ function shaft(radius: number, depth: number): Rig {
   return new Rig(w, at, aside.negate());
 }
 
-test('goes down a shaft on its walls and climbs out again', () => {
-  const rig = shaft(2.2, 14);
+const down = ({ robot }: Rig): Vector3 => robot.position.clone().normalize().negate();
+
+/** Walks over the hole under the start, looks down and goes. */
+function goDown(rig: Rig): void {
   const { robot, world: w } = rig;
-  const top = rig.height;
-  const down = (): Vector3 => robot.position.clone().normalize().negate();
-  // Walk over the hole, then look down and go.
   rig.run(4, () => {
     const to = w.start.clone().multiplyScalar(rig.height).sub(robot.position);
     rig.look.copy(to).normalize();
@@ -182,7 +181,14 @@ test('goes down a shaft on its walls and climbs out again', () => {
   });
   expect(robot.support).toBeGreaterThan(0.9);
   rig.ahead = 1;
-  rig.run(4, () => rig.look.copy(down()));
+  rig.run(4, () => rig.look.copy(down(rig)));
+}
+
+test('goes down a shaft on its walls and climbs out again', () => {
+  const rig = shaft(2.2, 14);
+  const { robot } = rig;
+  const top = rig.height;
+  goDown(rig);
   expect(top - rig.height).toBeGreaterThan(8);
   const speed = robot.velocity.length();
   expect(speed).toBeLessThan(7);
@@ -194,7 +200,7 @@ test('goes down a shaft on its walls and climbs out again', () => {
   rig.ahead = 1;
   let highest = 0;
   rig.run(8, () => {
-    rig.look.copy(down()).negate();
+    rig.look.copy(down(rig)).negate();
     highest = Math.max(highest, rig.height);
   });
   expect(top - highest).toBeLessThan(1);
@@ -374,13 +380,46 @@ test.each([0, 0.05, -0.05])('lands after jumping from a ridge with lateral input
   expect(robot.legs.filter((leg) => leg.planted).length).toBeGreaterThanOrEqual(3);
 });
 
-test('feet around a narrow hole carry the hull on the rim', () => {
+/** Stands over a narrow hole. */
+function onRim(): Rig {
   const w = new World(1);
   const rig = rigAtStart(w);
   rig.run(1);
-  const before = rig.height;
-  for (let depth = 1; depth <= 6; depth++) w.carve(w.start.clone().multiplyScalar(before - depth), 1.2);
+  for (let depth = 1; depth <= 6; depth++) w.carve(w.start.clone().multiplyScalar(rig.height - depth), 1.2);
   rig.run(2);
+  return rig;
+}
+
+/** Holds on to the walls of a shaft. */
+function onWalls(): Rig {
+  const rig = shaft(2.2, 14);
+  goDown(rig);
+  rig.ahead = 0;
+  rig.run(3);
+  return rig;
+}
+
+test.each([
+  ['level ground', () => rigAtStart(world(1)), 0.01],
+  ['the rim of a hole', onRim, 0.01],
+  // Here a robot shifts its feet all the time, loaded or not.
+  ['the walls of a shaft', onWalls, 0.3],
+] as const)('a loaded robot stands on %s as it stood', (_, make, limit) => {
+  const rig = make();
+  rig.run(1);
+  const { position, legs } = rig.robot;
+  const saved = JSON.stringify(rig.robot.pose);
+  rig.robot = new Robot(rig.world.planet);
+  rig.robot.restore(JSON.parse(saved) as Pose);
+  rig.run(DT);
+  expect(rig.robot.legs.map(({ planted }) => planted)).toEqual(legs.map(({ planted }) => planted));
+  rig.run(3);
+  expect(rig.robot.position.distanceTo(position)).toBeLessThan(limit);
+});
+
+test('feet around a narrow hole carry the hull on the rim', () => {
+  const before = rigAtStart(world(1)).height;
+  const rig = onRim();
   expect(rig.clearance).toBeGreaterThan(4);
   expect(rig.robot.braced).toBe(true);
   expect(rig.robot.support).toBe(1);

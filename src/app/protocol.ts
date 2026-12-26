@@ -1,6 +1,6 @@
 import type { tuning } from '@/config/tuning';
+import type { Pose } from '@/robot/robot';
 import type { News, Orders } from '@/world/world';
-import type { Pose } from './storage';
 
 /** What the page tells the world. Every `orders` is answered with `news`, `save` and `erase` with `saved`. */
 export type ToWorld =

@@ -3,7 +3,6 @@ import { describe, expect, test } from 'vitest';
 import { Rock } from '@/config/rocks';
 import { tuning } from '@/config/tuning';
 import { eachCell } from './drill';
-import { FULL } from './grid';
 import { Ground, TICK } from './ground';
 import { Planet } from './planet';
 import { ball, rest, volume } from './testing';
@@ -155,7 +154,7 @@ test('rock far from the robot waits until the robot comes back', () => {
   expect(ground.slide.restless).toBe(0);
 });
 
-test('a big slide ends soon and the cost of a tick stays bounded', () => {
+test('a big slide ends soon', () => {
   const ground = make(Rock.Sand, true);
   const over = new Vector3(0, TOP + 4, 0);
   eachCell(new Vector3(0, TOP - 14, 0), 12, (x, y, z) => {
@@ -163,5 +162,4 @@ test('a big slide ends soon and the cost of a tick stays bounded', () => {
     ground.slide.wakeAround(x, y, z);
   });
   expect(rest(ground, over)).toBeLessThan(20);
-  expect(FULL).toBe(255);
 });

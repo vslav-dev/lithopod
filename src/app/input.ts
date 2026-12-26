@@ -1,10 +1,13 @@
+/** Reload, full screen and developer tools stay with the browser. */
+const BROWSER_KEYS = ['F5', 'F11', 'F12'];
+
 /** Keys that are held down, and mouse travel since it was last read. */
 export class Input {
   dx = 0;
   dy = 0;
   wheel = 0;
-  drilling = false;
-  pouring = false;
+  /** The left button is held: the tool in hand works. */
+  working = false;
   /** The player steers the robot; false while the menu is open. */
   playing = false;
   private readonly held = new Set<string>();
@@ -30,9 +33,11 @@ export class Input {
         if (!event.repeat) this.toggle();
         return;
       }
-      if (!this.playing) return;
+      // With Ctrl or Cmd a key is an order to the browser, not to the robot.
+      if (!this.playing || event.ctrlKey || event.metaKey || BROWSER_KEYS.includes(event.code)) return;
+      // Everything else belongs to the game: Tab would move the focus to the browser, other keys scroll, search or open help.
+      event.preventDefault();
       this.capture();
-      if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
       if (!event.repeat) this.onKey(event.code);
       this.held.add(event.code);
     });
@@ -45,9 +50,13 @@ export class Input {
     window.addEventListener('mousedown', ({ button }) => {
       if (!this.playing) return;
       this.capture();
-      this.press(button, true);
+      if (button === 0) this.working = true;
     });
-    window.addEventListener('mouseup', ({ button }) => this.press(button, false));
+    window.addEventListener('mouseup', (event) => {
+      // The side buttons would leave the page.
+      if (this.playing) event.preventDefault();
+      if (event.button === 0) this.working = false;
+    });
     window.addEventListener('contextmenu', (event) => event.preventDefault());
     canvas.addEventListener('wheel', (event) => {
       event.preventDefault();
@@ -81,7 +90,7 @@ export class Input {
     this.playing = false;
     this.canvas.style.cursor = '';
     this.held.clear();
-    this.drilling = this.pouring = false;
+    this.working = false;
     this.dx = this.dy = this.wheel = 0;
     document.exitPointerLock();
     this.onPlaying(false);
@@ -98,10 +107,5 @@ export class Input {
    */
   private capture(): void {
     if (!this.captured) void Promise.resolve(this.canvas.requestPointerLock()).catch(() => undefined);
-  }
-
-  private press(button: number, down: boolean): void {
-    if (button === 0) this.drilling = down;
-    if (button === 2) this.pouring = down;
   }
 }

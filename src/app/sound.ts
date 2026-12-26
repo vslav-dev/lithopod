@@ -20,7 +20,6 @@ interface Voice {
 
 /** All sounds are made from noise and simple waves; nothing is loaded. */
 export class Sound {
-  muted = false;
   private context: AudioContext | null = null;
   private master!: GainNode;
   private noise!: AudioBuffer;
@@ -61,11 +60,6 @@ export class Sound {
 
   resume(): void {
     void this.context?.resume();
-  }
-
-  toggle(): void {
-    this.muted = !this.muted;
-    if (this.context) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.7, this.context.currentTime, 0.05);
   }
 
   /** Steady sounds: how open the sky is, how much rock slides near by, what the drill bites, whether thrusters fire. */

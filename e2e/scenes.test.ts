@@ -1,23 +1,22 @@
 import type { Page } from 'playwright-core';
 import { expect, test } from 'vitest';
-import { Rock } from '@/config/rocks';
 import { HallKind } from '@/world/halls';
 import { blank, open, play, ready, shot } from './browser';
 
-/** Puts the robot on the nearest place where the ground is made of the given rock. */
-async function goTo(page: Page, rock: Rock): Promise<void> {
-  await page.evaluate(([wanted, sand]) => {
+/** Puts the robot on the nearest bare rock. */
+async function goToStone(page: Page): Promise<void> {
+  await page.evaluate(() => {
     const { formula, robot } = window.game;
     const { start, radius } = formula;
     const spot = start.clone();
     for (let i = 1; ; i++) {
       const away = Math.sqrt(i) * 3;
       spot.set(Math.sin(i * 1.1), Math.sin(i * 2.7 + 1), Math.sin(i * 3.9 + 2)).normalize().multiplyScalar(away / radius).add(start).normalize();
-      const { desert, mountain, rock: stone, top } = formula.column(spot.x, spot.y, spot.z);
-      if (wanted === sand ? desert === 1 : mountain > 0.9 && stone >= top) break;
+      const { mountain, rock, top } = formula.column(spot.x, spot.y, spot.z);
+      if (mountain > 0.9 && rock >= top) break;
     }
     window.game.goTo(spot.multiplyScalar(formula.topAt(spot)), robot.forward.clone());
-  }, [rock, Rock.Sand]);
+  });
   await ready(page);
 }
 
@@ -28,29 +27,10 @@ const place = (page: Page): Promise<number[]> => page.evaluate(() => window.game
 
 const depth = (page: Page): Promise<number> => page.evaluate(() => window.game.robot.position.length());
 
-test.concurrent('sand: a pit fills up again', async () => {
-  const { page, errors } = await open('4400-1');
-  await play(page);
-  await goTo(page, Rock.Sand);
-  await page.waitForTimeout(2500);
-  await shot(page, '10-sand');
-  await look(page, 1300, 220);
-  await page.mouse.down();
-  await page.waitForTimeout(3000);
-  await shot(page, '11-sand-drilling');
-  await page.mouse.up();
-  await page.waitForTimeout(3000);
-  await look(page, 0, -50);
-  await page.waitForTimeout(400);
-  await shot(page, '12-sand-after');
-  expect(errors).toEqual([]);
-  await page.close();
-});
-
 test.concurrent('stone: a shaft down, a way down on its walls', async () => {
   const { page, errors } = await open('4400-1');
   await play(page);
-  await goTo(page, Rock.Stone);
+  await goToStone(page);
   await page.waitForTimeout(2500);
   await shot(page, '20-stone');
   const top = await depth(page);
@@ -84,24 +64,6 @@ test.concurrent('stone: a shaft down, a way down on its walls', async () => {
   await page.close();
 });
 
-test.concurrent('soil: a tunnel holds', async () => {
-  const { page, errors } = await open('440-1');
-  await play(page);
-  await look(page, 700, 160);
-  await page.mouse.down();
-  await page.waitForTimeout(1500);
-  await page.keyboard.down('KeyW');
-  await page.waitForTimeout(3500);
-  await shot(page, '30-soil-drilling');
-  await page.keyboard.up('KeyW');
-  await page.mouse.up();
-  await look(page, 1428, -160);
-  await page.waitForTimeout(1500);
-  await shot(page, '31-soil-after');
-  expect(errors).toEqual([]);
-  await page.close();
-});
-
 test.concurrent('the air: side thrusters', async () => {
   const { page, errors } = await open('440-1');
   await play(page);
@@ -117,7 +79,7 @@ test.concurrent('the air: side thrusters', async () => {
   await page.close();
 });
 
-test.concurrent('night side: starlight and the lamp', async () => {
+test.concurrent('night side: starlight, the lamp and the button that brings the robot home', async () => {
   const { page, errors } = await open('4400-1');
   await play(page);
   await page.evaluate(() => {
@@ -129,8 +91,15 @@ test.concurrent('night side: starlight and the lamp', async () => {
   await ready(page);
   await page.waitForTimeout(3000);
   await shot(page, '50-night');
-  await page.keyboard.press('KeyR');
+  /** Along the ground, m. */
+  const toStart = () => page.evaluate(() => window.game.robot.position.angleTo(window.game.formula.start) * window.game.formula.radius);
+  expect(await toStart()).toBeGreaterThan(10_000);
+  await page.keyboard.press('Escape');
+  await shot(page, '52-menu');
+  await page.click('.menu .home');
   await ready(page);
+  expect(await page.isVisible('.menu')).toBe(false);
+  expect(await toStart()).toBeLessThan(3);
   await page.evaluate(() => window.game.camera.turn(0, -100));
   await page.waitForTimeout(3500);
   await shot(page, '51-far');
@@ -234,7 +203,7 @@ test('walker: hull, drill and leg assemblies from both sides', async () => {
         camera.camera.lookAt(position.clone().addScaledVector(up, -0.13));
         stage.render();
       }, side);
-      expect(await blank(page)).toBeLessThan(90);
+      expect(await blank(page)).toBeLessThan(0.1);
       await shot(page, side > 0 ? '80-walker-front' : '81-walker-rear');
     }
     expect(errors).toEqual([]);

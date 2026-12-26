@@ -60,15 +60,20 @@ export class Gait {
 
   constructor(private readonly planet: Field) {}
 
-  /** Hangs the legs under a hull that was just put somewhere. */
-  reset(frame: Frame): void {
+  /** Puts the feet of a hull that was just put somewhere on their places; legs without a place hang. */
+  reset(frame: Frame, feet: (Vector3 | null)[]): void {
     this.boredom = this.fidgets = 0;
-    for (const leg of this.legs) {
+    for (const [i, leg] of this.legs.entries()) {
       leg.goal = null;
       leg.contacts = leg.slip = leg.load = 0;
       leg.stand = null;
       leg.swing = 1;
       outward(frame, leg.azimuth, leg.foot).multiplyScalar(STANCE * 0.8).add(frame.position).addScaledVector(frame.up, -1);
+      const point = feet[i];
+      if (!point) continue;
+      leg.stand = this.footholdAt(point);
+      leg.foot.copy(point);
+      leg.normal.copy(leg.stand.normal);
     }
   }
 
@@ -312,10 +317,14 @@ export class Gait {
       if (hit === null) continue;
       const point = path[i - 1].clone().lerp(path[i], hit);
       if (point.distanceTo(hip) > REACH - 0.15) return null;
-      const normal = this.planet.normal(point, new Vector3());
-      const rock = this.planet.rockAt(point);
-      return { point, normal, rock, hold: holding(point, normal, rock) };
+      return this.footholdAt(point);
     }
     return null;
+  }
+
+  private footholdAt(point: Vector3): Foothold {
+    const normal = this.planet.normal(point, new Vector3());
+    const rock = this.planet.rockAt(point);
+    return { point, normal, rock, hold: holding(point, normal, rock) };
   }
 }

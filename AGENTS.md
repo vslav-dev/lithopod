@@ -12,9 +12,26 @@ Tech demo in the browser: a big diggable planet and a six-legged walking robot. 
 
 A push to `main` tests `src`, builds and publishes to GitHub Pages: `.github/workflows/pages.yml`. The root project goes to `/lithopod/`, a frozen demo to `/lithopod/<version>/`.
 
-After every change: lint with 0 findings, types, tests.
-
 Version: any change, new features included, bumps only the patch. Minor and major go up only when the owner asks.
+
+## Tests
+
+What to run:
+
+- After every change — lint with 0 findings, types and the quick tests, about 3 s: `npx vitest run src/robot src/view src/app`.
+- `src/world` was changed — its tests too, about 20 s.
+- The browser — not for trifles. Only when the change can break what nothing else checks, and only that test: `npx vitest run e2e/play.test.ts -t '<name>'`.
+- Everything — when the owner asks or reports a problem, or when physics, the formula, the world's thread or the drawing of the ground is rebuilt.
+
+A heavy test that cannot notice the change is not run "just in case".
+
+What to write:
+
+- A test has to catch a real mistake: break the code, and it must fail. If it cannot, it is not needed.
+- What Node can check is not checked in the browser.
+- After a big feature look over all tests from above: what does each one catch that no other does? Fix or delete the empty ones.
+
+A test that fails for another reason than the change shows a mistake in the game or in the test. Find the cause and fix it in the same task. Never call it flaky, run it until it passes and leave it: the next session starts the same search again.
 
 ## Frozen demos
 
@@ -38,7 +55,7 @@ Version: any change, new features included, bumps only the patch. Minor and majo
   - `rings.ts` — which pieces to draw and how fine; `surface.ts` — triangles of one piece, packed as the graphics card reads them; `daylight.ts` — sky and crystal light around the robot, its next window is measured ahead in portions
   - `world.ts` — one tick: orders in, news out
 - `src/robot` — the walker
-  - `robot.ts` — the hull: support, turning, pushing off the ground, side thrusters in the air
+  - `robot.ts` — the hull and its pose for the save: support, turning, pushing off the ground, side thrusters in the air
   - `gait.ts` — where and when the feet step: two tripods, hanging, fidgeting
   - `leg.ts` — the pose of five segments between the hull and a foot
   - `body.ts` — springs that give the hull weight; only for the eye, collisions use `robot.position`
@@ -46,6 +63,7 @@ Version: any change, new features included, bumps only the patch. Minor and majo
 - `src/app` — frame loop, input, sound, HUD
   - `world-worker.ts` — the world in its own thread; `link.ts` — the page's end of the line; `protocol.ts` — the messages
   - `storage.ts` — saves in IndexedDB; `address.ts` — which planet to open; `settings.ts` — sliders and switches in Local Storage
+  - `tools.ts` — what the left button does: tools on number keys
   - `input.ts` — keys, mouse, menu or play; `icons.ts` — pictures of the loads; `compass.ts` — coordinates counted from the start
 
 ## Rules
@@ -53,6 +71,9 @@ Version: any change, new features included, bumps only the patch. Minor and majo
 - Units: metres and seconds. The planet's centre is the origin, "up" is away from it; there is no global up axis.
 - A new rock is a row in `src/config/rocks.ts` plus its slot in `surface.ts` and its colours in `view/terrain.ts`.
 - A new hall is a row in `HALLS` in `world/halls.ts`: what is cut out, what rock is put back, where the crystals are. Nothing of a region may reach farther than `REACH`.
+- A new tool is a row in `TOOLS` in `app/tools.ts`, plus where it can work in `Game.toolAim` and its order in `Game.giveOrders`.
+- The dot is always in the middle of the screen; the ring on the ground shows where the tool in hand can work now.
+- During the game every key and mouse button belongs to the game, `Input` keeps them from the browser. The exceptions are Ctrl, Cmd and `BROWSER_KEYS`.
 - A new switch in the menu is a row in `SWITCHES` in `src/config/tuning.ts`.
 - Whoever draws the ground is a `Looker` in `Pages`: one call draws a whole page. Meshes of their own for pieces, legs or props bring the freezes back.
 - Buffers that are drawn every frame are rewritten as a whole, never in part: the driver copies all of a busy buffer for every part.

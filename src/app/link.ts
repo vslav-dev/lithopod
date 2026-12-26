@@ -1,8 +1,8 @@
 import { Vector3 } from 'three';
 import { tuning } from '@/config/tuning';
+import type { Pose } from '@/robot/robot';
 import type { News, Orders } from '@/world/world';
 import type { FromWorld, ToWorld } from './protocol';
-import type { Pose } from './storage';
 
 export interface Listener {
   onOpened: (pose: Pose | null) => void;

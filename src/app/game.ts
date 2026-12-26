@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import { Rock } from '@/config/rocks';
 import { tuning } from '@/config/tuning';
-import { type Drive, HULL, Robot } from '@/robot/robot';
+import { type Drive, HULL, type Pose, Robot } from '@/robot/robot';
 import { Beam } from '@/view/beam';
 import { CameraRig } from '@/view/camera';
 import { detailTexture } from '@/view/detail';
@@ -26,7 +26,7 @@ import type { Hud, Screen } from './hud';
 import { Input } from './input';
 import { Link } from './link';
 import { Sound } from './sound';
-import type { Pose } from './storage';
+import { Tool, TOOLS } from './tools';
 
 /** How far the drill reaches, m. The ground is known in full detail up to 80 m. */
 const RANGE = 60;
@@ -80,6 +80,7 @@ export class Game {
   private readonly props: Props;
   /** Where the robot is about to appear as soon as there is ground. */
   private arrival: { pose: Pose; isOnFeet: boolean } | null = null;
+  private tool: Tool | null = null;
   private aim: Aim | null = null;
   /** What the world is drilling or filling now. */
   private work: Aim | null = null;
@@ -120,6 +121,7 @@ export class Game {
     this.map = new Hologram(north);
     this.ground = new Pages(this.formula, [this.terrain, this.echo, this.map]);
     this.placeMap();
+    this.take(Tool.Drill);
     window.addEventListener('resize', () => this.refresh());
     this.input = new Input(canvas, (code) => this.press(code), (playing) => {
       this.hud.showMenu(!playing);
@@ -161,10 +163,10 @@ export class Game {
 
   /** Puts the robot on the ground under or above a place. */
   goTo(place: Vector3, ahead: Vector3): void {
-    this.arrive({ position: place.toArray(), forward: ahead.toArray() }, false);
+    this.arrive({ position: place.toArray(), up: place.toArray(), forward: ahead.toArray(), feet: [] }, false);
   }
 
-  private goHome(): void {
+  goHome(): void {
     const { start, entrance } = this.formula;
     const at = start.clone().multiplyScalar(this.formula.topAt(start) + tuning.ride);
     this.goTo(at, (entrance ?? new Vector3(1, 2, 3)).clone().sub(at));
@@ -177,10 +179,19 @@ export class Game {
     this.run();
   }
 
+  private take(tool: Tool | null): void {
+    this.tool = tool;
+    this.hud.showTool(tool);
+  }
+
+  private get isDrilling(): boolean {
+    return this.input.working && this.tool === Tool.Drill;
+  }
+
   private press(code: string): void {
+    const chosen = TOOLS.find(({ key }) => code === `Digit${key}`);
+    if (chosen) this.take(chosen.tool === this.tool ? null : chosen.tool);
     if (code === 'Space') this.jump = true;
-    if (code === 'KeyR') this.goHome();
-    if (code === 'KeyM') this.sound.toggle();
     if (code === 'KeyV' && this.isHere && this.echo.send(this.robot.position)) this.sound.ping();
   }
 
@@ -194,16 +205,22 @@ export class Game {
     this.groundClock += dt;
     if (this.groundClock < TICK || this.link.busy) return;
     this.groundClock = Math.min(this.groundClock - TICK, TICK);
-    const { robot, arrival, input } = this;
-    const pose = arrival?.pose ?? { position: robot.position.toArray(), forward: robot.forward.toArray() };
-    const drill = !arrival && input.drilling ? this.aim : null;
-    const pour = !arrival && input.pouring && !input.drilling ? this.pourAim() : null;
-    this.work = drill ?? pour;
-    this.link.send({ robot: new Vector3(...pose.position), drill: drill?.point ?? null, pour: pour?.point ?? null }, pose);
+    const { robot, arrival, input, tool } = this;
+    const pose = arrival?.pose ?? robot.pose;
+    this.work = !arrival && input.working ? this.toolAim() : null;
+    const point = this.work?.point ?? null;
+    this.link.send({ robot: new Vector3(...pose.position), drill: tool === Tool.Drill ? point : null, pour: tool === Tool.Pour ? point : null }, pose);
   }
 
-  /** Where rock comes out of the hopper, or null when it would land inside the robot. */
+  /** Where the tool in hand can work now. */
+  private toolAim(): Aim | null {
+    if (this.tool === Tool.Drill) return this.aim;
+    return this.tool === Tool.Pour ? this.pourAim() : null;
+  }
+
+  /** Where rock comes out of the hopper, or null when there is none or it would land inside the robot. */
   private pourAim(): Aim | null {
+    if (nextLoad(this.hopper) === null) return null;
     const { position } = this.robot;
     const aim = this.aim && this.aim.point.distanceTo(position) < THROW ? this.aim : null;
     const normal = aim?.normal ?? position.clone().normalize();
@@ -288,13 +305,14 @@ export class Game {
     const { pose, isOnFeet } = this.arrival;
     const at = new Vector3(...pose.position);
     if (!this.mirror.isReady(at, READY)) return;
-    let height = at.length();
-    if (!isOnFeet || this.mirror.isGround(at)) {
-      const from = this.mirror.isGround(at) ? height + DROP_IN : height;
+    const isBuried = this.mirror.isGround(at);
+    if (isOnFeet && !isBuried) this.robot.restore(pose);
+    else {
+      const from = at.length() + (isBuried ? DROP_IN : 0);
       const hit = this.mirror.cast(at.clone().setLength(from), at.clone().setLength(from - 2 * DROP_IN));
-      if (hit !== null) height = from - 2 * DROP_IN * hit + tuning.ride;
+      const height = hit === null ? at.length() : from - 2 * DROP_IN * hit + tuning.ride;
+      this.robot.place(at, height, new Vector3(...pose.forward));
     }
-    this.robot.place(at.clone().normalize(), height, new Vector3(...pose.forward));
     this.camera.reset();
     this.arrival = null;
     this.isHere = true;
@@ -311,7 +329,7 @@ export class Game {
       aside: input.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']),
       haste: input.isHeld('ShiftLeft') || input.isHeld('ShiftRight') ? RUN : 1,
       jump: this.jump,
-      working: input.drilling,
+      working: this.isDrilling,
     };
     if (this.jump && robot.support > 0.5) this.sound.jump();
     const steps = Math.ceil(dt / STEP);
@@ -333,7 +351,7 @@ export class Game {
 
   /** While drilling, the robot waits for the ground to give way instead of climbing over it. */
   private wayAhead(): number {
-    if (!this.input.drilling || !this.aim) return 1;
+    if (!this.isDrilling || !this.aim) return 1;
     return Math.max(0, Math.min(1, this.aim.point.distanceTo(this.robot.position) - KEEP_OFF));
   }
 
@@ -352,16 +370,18 @@ export class Game {
   }
 
   private draw(dt: number): void {
-    const { aim, robot, camera, input, terrain, formula, walker } = this;
+    const { aim, robot, camera, input, terrain, formula, walker, isDrilling } = this;
     const sky = this.skylight.skyAt(robot.position);
     const ahead = aim?.point ?? robot.position.clone().addScaledVector(camera.look, RANGE);
-    walker.update(dt, ahead, input.drilling ? 1 : 0, sky, this.time);
+    walker.update(dt, ahead, isDrilling ? 1 : 0, sky, this.time);
     for (const { at, way } of walker.exhausts) if (Math.random() < dt * 40) this.debris.gas(at, way.multiplyScalar(5).add(robot.velocity));
     // Closer than this the robot would fill the whole picture.
     walker.group.visible = camera.camera.position.distanceTo(robot.position) > 1.5;
-    this.beam.update(walker.muzzle, input.drilling ? ahead : null, this.time);
-    terrain.brush.radius.value = aim && input.playing ? tuning.drillRadius : -1;
-    if (aim) terrain.brush.centre.value.copy(aim.point);
+    this.beam.update(walker.muzzle, isDrilling ? ahead : null, this.time);
+    const target = input.playing ? this.toolAim() : null;
+    const reach = this.tool === Tool.Drill ? tuning.drillRadius : JET;
+    terrain.brush.radius.value = target ? reach : -1;
+    if (target) terrain.brush.centre.value.copy(target.point);
     this.ground.follow(camera.camera.position);
     this.debris.update(dt, window.innerHeight);
     this.echo.update(dt);
@@ -369,8 +389,7 @@ export class Game {
 
     if (input.playing) this.sound.start();
     const depth = formula.topAt(robot.position.clone().normalize()) - robot.position.length();
-    this.sound.update(sky, this.slideNoise, input.drilling ? this.bite : null, input.drilling, robot.thrust.lengthSq() > 0, this.time);
-    this.hud.showAim(aim && this.onScreen(aim.point));
+    this.sound.update(sky, this.slideNoise, isDrilling ? this.bite : null, isDrilling, robot.thrust.lengthSq() > 0, this.time);
     this.showCave(depth);
     this.hud.showPlace(depth, this.compass.at(robot.position));
     this.hud.showCargo(this.hopper, nextLoad(this.hopper));

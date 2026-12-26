@@ -29,9 +29,10 @@ test('opens the menu, plays, walks, drills, pours and keeps the game', async () 
   await page.waitForTimeout(500);
   const full = await load();
   expect(full).toBeGreaterThan(20);
-  await page.mouse.down({ button: 'right' });
+  await page.keyboard.press('Digit2');
+  await page.mouse.down();
   await page.waitForTimeout(800);
-  await page.mouse.up({ button: 'right' });
+  await page.mouse.up();
   await page.waitForTimeout(300);
   expect(await load()).toBeLessThan(full - 2);
   await shot(page, '05-pour');
@@ -79,6 +80,62 @@ test('opens the menu, plays, walks, drills, pours and keeps the game', async () 
   await page.waitForFunction(() => !location.hash.endsWith('4400-1') && window.game?.isHere);
   await page.click('.menu .sizes button');
   await page.waitForFunction(() => location.hash.startsWith('#440-') && window.game?.isHere);
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+test('number keys take tools and put them away, the dot stays in the middle', async () => {
+  const { page, errors } = await open('440-1');
+  await play(page);
+  const load = () => page.evaluate(() => [...window.game.hopper.values()].reduce((sum, volume) => sum + volume, 0));
+  const ring = () => page.evaluate(() => window.game['terrain'].brush.radius.value);
+  const taken = () => page.locator('.tools .lit span').allTextContents();
+  /** Presses a key and waits until its frame is drawn. */
+  const press = async (key: string) => {
+    await page.keyboard.press(key);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+  const work = async (button: 'left' | 'right') => {
+    await page.mouse.down({ button });
+    await page.waitForTimeout(700);
+    await page.mouse.up({ button });
+    await page.waitForTimeout(300);
+  };
+  const isDotInTheMiddle = async () => {
+    const { x, y, width, height } = (await page.locator('.aim').boundingBox())!;
+    return x + width / 2 === 720 && y + height / 2 === 450;
+  };
+
+  // Down at the ground, within reach of the drill.
+  await page.evaluate(() => window.game.camera.turn(0, 160));
+  await page.waitForFunction(() => window.game['terrain'].brush.radius.value > 0);
+  expect(await taken()).toEqual(['Бур']);
+  expect(await isDotInTheMiddle()).toBe(true);
+  await shot(page, '02-tool-drill');
+
+  await press('Digit1');
+  expect(await taken()).toEqual([]);
+  expect(await ring()).toBe(-1);
+  expect(await isDotInTheMiddle()).toBe(true);
+  await shot(page, '02-tool-none');
+  await work('left');
+  expect(await load()).toBe(0);
+
+  // There is nothing to pour yet.
+  await press('Digit2');
+  expect(await taken()).toEqual(['Сброс']);
+  expect(await ring()).toBe(-1);
+  await press('Digit1');
+  expect(await taken()).toEqual(['Бур']);
+  await work('right');
+  expect(await load()).toBe(0);
+  await work('left');
+  expect(await load()).toBeGreaterThan(0);
+
+  // Into the sky, out of reach.
+  await page.evaluate(() => window.game.camera.turn(0, -900));
+  await page.waitForFunction(() => window.game['terrain'].brush.radius.value < 0);
+  expect(await isDotInTheMiddle()).toBe(true);
   expect(errors).toEqual([]);
   await page.close();
 });
@@ -287,7 +344,7 @@ test('the switches of the menu show up at once and are remembered', async () => 
 test('says so when the world breaks', async () => {
   const { page } = await open('440-1');
   expect(await page.isVisible('.trouble')).toBe(false);
-  await page.evaluate(() => window.game.link.send({ robot: null!, drill: null, pour: null }, { position: [0, 0, 0], forward: [1, 0, 0] }));
+  await page.evaluate(() => window.game.link.send({ robot: null!, drill: null, pour: null }, window.game.robot.pose));
   await page.waitForSelector('.trouble', { state: 'visible' });
   expect(await page.textContent('.trouble')).toContain('Планета остановилась');
   await page.close();

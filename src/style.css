@@ -60,7 +60,6 @@ body {
   transform: translateX(-50%);
 }
 
-.aim,
 .cave {
   position: absolute;
   top: 0;
@@ -68,26 +67,24 @@ body {
 }
 
 /* What changes in the game gets a small picture of its own: otherwise every new number repaints a quarter of the screen. */
-.aim,
 .cave,
 .place,
 .cargo,
+.tools,
 .echo {
   will-change: transform;
 }
 
-.aim i {
+.aim {
   position: absolute;
+  top: 50%;
+  left: 50%;
   width: 8px;
   height: 8px;
   margin: -4px;
   border: 2px solid var(--light);
   border-radius: 50%;
   box-shadow: 0 0 8px var(--line);
-}
-
-.aim.off {
-  opacity: 0;
 }
 
 .cave {
@@ -140,20 +137,39 @@ body {
   gap: 10px;
 }
 
+.tools {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  display: flex;
+  gap: 10px;
+  transform: translateX(-50%);
+}
+
+/* Empty, the bright line on top included. */
+.tools .cell {
+  --level: -2%;
+}
+
+.tools .lit {
+  --level: 100%;
+}
+
 .echo {
   position: absolute;
   right: 22px;
   bottom: 20px;
 }
 
-.echo path {
+.cell path {
   fill: none;
   stroke: #fff;
   stroke-width: 3.5;
   stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.echo circle {
+.cell circle {
   fill: #fff;
 }
 
@@ -230,6 +246,7 @@ kbd {
   flex-wrap: wrap;
   /* Safe: a menu taller than the window starts at its top and scrolls. */
   place-content: safe center;
+  align-items: start;
   gap: 24px;
   overflow: auto;
   padding: 24px;
@@ -252,7 +269,6 @@ kbd {
 }
 
 .menu .switches {
-  align-self: start;
   width: 300px;
 }
 
@@ -261,7 +277,7 @@ kbd {
 }
 
 .menu h1 {
-  margin: 0;
+  margin: 0 0 16px;
   color: #fff;
   font-size: 30px;
   font-weight: 600;
@@ -278,15 +294,6 @@ kbd {
 
 .menu section > h3:first-child {
   margin-top: 0;
-}
-
-.menu p {
-  margin: 8px 0 16px;
-}
-
-.menu ul {
-  margin: 0;
-  padding-left: 18px;
 }
 
 .menu .list {
@@ -316,6 +323,10 @@ kbd {
   color: #fff;
   font-size: 17px;
   font-weight: 600;
+}
+
+.menu .home {
+  flex: auto;
 }
 
 .menu .play:hover {

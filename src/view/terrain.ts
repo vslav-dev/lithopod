@@ -15,7 +15,7 @@ export class Terrain implements Looker {
   readonly material: MeshStandardMaterial;
   readonly seesThrough = false;
   readonly shadow = { depth: placed(new MeshDepthMaterial(), 'ground-depth'), distance: placed(new MeshDistanceMaterial(), 'ground-distance') };
-  /** The ball the drill would take now; a negative radius hides it. */
+  /** The ball the tool in hand would dig or fill now; a negative radius hides it. */
   readonly brush = { centre: { value: new Vector3() }, radius: { value: -1 } };
 
   constructor(skylight: Skylight, detail: Data3DTexture) {

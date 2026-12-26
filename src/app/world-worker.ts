@@ -2,10 +2,11 @@
 
 import { Vector3 } from 'three';
 import { tuning } from '@/config/tuning';
+import type { Pose } from '@/robot/robot';
 import { FORMULA } from '@/world/formula';
 import { type News, type Orders, World } from '@/world/world';
 import type { FromWorld, ToWorld } from './protocol';
-import { type Pose, Storage } from './storage';
+import { Storage } from './storage';
 
 /** The world adds detail in portions of this length, so that orders never wait long, ms. */
 const PORTION = 6;

@@ -48,5 +48,11 @@ const cell = (picture: string): string =>
 export const rockIcon = (rock: Rock): string =>
   cell((FACES[rock] ?? []).map(([shade, corners]) => `<polygon class="${shade}" points="${corners}"/>`).join(''));
 
+/** A bit with two turns of its thread. */
+export const DRILL_ICON = cell('<path d="M20 20h24L32 57ZM23 30l17 4M27 41l9 3"/>');
+
+/** Grains falling onto a heap. */
+export const POUR_ICON = cell('<circle cx="32" cy="15" r="3"/><circle cx="26" cy="24" r="3"/><circle cx="37" cy="27" r="3"/><path d="M12 54l20-18 20 18Z"/>');
+
 /** Waves that run up from a dot. */
 export const ECHO_ICON = cell('<circle cx="32" cy="50" r="3.5"/><path d="M24 42a11 11 0 0 1 16 0M18 35a20 20 0 0 1 28 0M12 28a29 29 0 0 1 40 0"/>');

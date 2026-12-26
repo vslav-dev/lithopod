@@ -5,29 +5,19 @@ import type { Place } from './address';
 import type { Coordinates } from './compass';
 import { ECHO_ICON, rockIcon } from './icons';
 import { saveSettings } from './settings';
+import { type Tool, TOOLS } from './tools';
 
 const KEYS: [keys: string, action: string][] = [
   ['Мышь', 'смотреть'],
   ['W A S D', 'идти'],
-  ['ЛКМ', 'бурить'],
-  ['ПКМ', 'высыпать породу'],
+  ['1', 'взять или убрать бур'],
+  ['2', 'взять или убрать сброс породы'],
+  ['ЛКМ', 'работать тем, что взято'],
   ['Shift', 'бегом'],
   ['Пробел', 'прыжок, в воздухе W A S D — сопла'],
   ['Колесо', 'камера ближе и дальше'],
-  ['R', 'вернуться на старт'],
   ['V', 'эхо: пещеры видны сквозь породу'],
-  ['M', 'звук'],
   ['Esc', 'пауза и меню'],
-];
-
-const IDEAS = [
-  'Пробури тоннель в земле: свод держится. Но местами в ней попадается рыхлая, она осыплется.',
-  'Копай песок: яма засыпается, глубоко не уйти.',
-  'Пробури шахту, смотри вниз и иди: робот спустится по стенам. Копать можно до самого ядра.',
-  'Пошли эхо и копай к пещере, которую оно покажет.',
-  'Зайди в пещеру. Кристаллы светятся, в стенах спрятан песок.',
-  'Прыгни с горы и подруливай соплами.',
-  'Обрежь кусок скалы со всех сторон: он рассыплется щебнем.',
 ];
 
 export interface Screen {
@@ -37,6 +27,8 @@ export interface Screen {
 
 export interface MenuActions {
   play: () => void;
+  /** Takes the robot back to where it first appeared and goes on with the game. */
+  goHome: () => void;
   open: (place: Place) => Promise<void>;
   /** Throws away everything dug on this planet. */
   restart: () => Promise<void>;
@@ -60,7 +52,8 @@ const degrees = (value: number, plus: string, minus: string): string =>
 
 /** Everything written over the picture. */
 export class Hud {
-  private readonly aim = make('div', 'aim', '<i></i>');
+  /** The middle of the screen, always there during the game. */
+  private readonly aim = make('div', 'aim');
   private readonly cave = make('div', 'cave');
   private readonly menu = make('div', 'menu');
   private readonly loading = make('div', 'loading', 'Собираю планету…');
@@ -69,6 +62,7 @@ export class Hud {
   private readonly map = make('div', 'map');
   private readonly place = make('div', 'place');
   private readonly cargo = make('div', 'cargo');
+  private readonly tools = make('div', 'tools', TOOLS.map(({ key, name, icon }) => `<div class="cell">${icon}<b>${key}</b><span>${name}</span></div>`).join(''));
   private readonly echo = make('div', 'echo cell', `${ECHO_ICON}<b>V</b><span>Эхо</span>`);
   private readonly written = new Map<HTMLElement, string>();
   private readonly outputs = new Map<TuningKey, () => void>();
@@ -79,15 +73,15 @@ export class Hud {
     private readonly actions: MenuActions,
   ) {
     this.buildMenu();
-    this.trouble.hidden = true;
+    this.aim.hidden = this.trouble.hidden = true;
     const scope = make('div', 'scope');
     scope.append(this.map, this.place);
-    root.replaceChildren(this.aim, this.cave, scope, this.cargo, this.echo, this.loading, this.menu, this.trouble);
+    root.replaceChildren(this.aim, this.cave, scope, this.cargo, this.tools, this.echo, this.loading, this.menu, this.trouble);
   }
 
   showMenu(visible: boolean): void {
     this.menu.hidden = !visible;
-    this.aim.classList.toggle('off', visible);
+    this.aim.hidden = visible;
   }
 
   showLoading(visible: boolean): void {
@@ -111,12 +105,6 @@ export class Hud {
     this.trouble.textContent = text;
   }
 
-  /** The dot sits where the drill really hits, not in the middle of the screen. */
-  showAim(at: Screen | null): void {
-    this.aim.hidden = at === null;
-    if (at) this.aim.style.transform = `translate(${at.x}px, ${at.y}px)`;
-  }
-
   showCave(at: Screen | null, distance: number): void {
     this.cave.hidden = at === null;
     if (!at) return;
@@ -128,6 +116,11 @@ export class Hud {
   showPlace(depth: number, { north, east }: Coordinates): void {
     const name = depth > 1.5 ? `Глубина <b>${Math.round(depth)} м</b>` : 'На поверхности';
     this.write(this.place, `<h2>${name}</h2><p>${degrees(north, 'с. ш.', 'ю. ш.')} · ${degrees(east, 'в. д.', 'з. д.')}</p>`);
+  }
+
+  /** The tool in hand lights up. */
+  showTool(tool: Tool | null): void {
+    for (const [i, cell] of [...this.tools.children].entries()) cell.classList.toggle('lit', TOOLS[i].tool === tool);
   }
 
   /** The cell fills up while the echo charges and lights up when it is ready. */
@@ -159,14 +152,10 @@ export class Hud {
     this.menu.innerHTML = `
       <section>
         <h1>Lithopod</h1>
-        <p>Планета и робот на шести ногах. Копать можно везде, почти до самого центра. Выкопанное сохраняется само.</p>
         <button class="play">Играть</button>
-        <h3>Что попробовать</h3>
-        <ul>${IDEAS.map((idea) => `<li>${idea}</li>`).join('')}</ul>
+        <div class="row"><button class="home">Вернуть робота на старт</button></div>
         <h3>Управление</h3>
         <div class="list">${KEYS.map(([keys, action]) => `<div><kbd>${keys}</kbd>${action}</div>`).join('')}</div>
-        <h3>Карта</h3>
-        <p>Стрелка — ты, смотрит туда же, куда бур. Синее — ходы и пещеры, зелёное — поверхность. Светлое дальше, фиолетовое ближе, справа можно наоборот. Белый конус — верх, красный — север.</p>
       </section>
       <section>
         <h3>Подобрать ощущение</h3>
@@ -215,6 +204,7 @@ export class Hud {
       this.actions.tuned();
     });
     this.menu.querySelector('.play')!.addEventListener('click', this.actions.play);
+    this.menu.querySelector('.home')!.addEventListener('click', this.actions.goHome);
     this.menu.querySelector('.another')!.addEventListener('click', () => {
       void this.actions.open({ ...this.planet, seed: 1 + Math.floor(Math.random() * 99_999) });
     });

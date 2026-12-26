@@ -18,6 +18,18 @@ const TURN_PUSH = 14;
 const DODGE = 0.9;
 const DODGE_SPEED = 2.5;
 
+type Triple = [number, number, number];
+
+/** How the robot stands, in plain numbers for the save. A robot that lost its feet would look for new ones and slide away. */
+export interface Pose {
+  /** From the planet's centre, m. */
+  position: Triple;
+  up: Triple;
+  forward: Triple;
+  /** Where every foot stands; null when it does not. */
+  feet: (Triple | null)[];
+}
+
 /** What the driver wants. */
 export interface Drive {
   /** Where the driver looks, a unit world direction. */
@@ -82,18 +94,28 @@ export class Robot implements Motion {
     return this.gait.footfalls;
   }
 
+  get pose(): Pose {
+    const { position, up, forward, legs } = this;
+    return { position: position.toArray(), up: up.toArray(), forward: forward.toArray(), feet: legs.map(({ stand }) => stand?.point.toArray() ?? null) };
+  }
+
   /** Puts the robot at rest above the ground in a direction from the planet's centre. */
   place(direction: Vector3, height: number, ahead: Vector3): void {
-    this.position.copy(direction).setLength(height);
+    this.restore({ position: direction.clone().setLength(height).toArray(), up: direction.toArray(), forward: ahead.toArray(), feet: [] });
+  }
+
+  /** Puts the robot at rest the way it stood. */
+  restore({ position, up, forward, feet }: Pose): void {
+    this.position.set(...position);
     this.velocity.set(0, 0, 0);
     this.desired.set(0, 0, 0);
     this.braced = false;
-    this.up.copy(direction).normalize();
-    this.forward.copy(ahead);
+    this.up.set(...up);
+    this.forward.set(...forward);
     this.turning = this.airborne = this.support = this.dodge = 0;
     this.squareUp();
     this.body.reset(this);
-    this.gait.reset(this);
+    this.gait.reset(this, feet.map((foot) => foot && new Vector3(...foot)));
     for (const leg of this.legs) poseLeg(leg, this.body, this.planet, a.set(0, 0, 0), 1);
   }
 
