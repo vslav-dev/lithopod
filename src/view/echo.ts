@@ -1,7 +1,7 @@
 import { CustomBlending, DoubleSide, GreaterDepth, Group, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, type Vector3 } from 'three';
 import { tuning } from '@/config/tuning';
 import { LAYER_LINE } from './layers';
-import type { Looker } from './scan';
+import { type Looker, PIECE_MATRIX } from './pages';
 import type { Skylight } from './skylit';
 
 /** Seconds between two pings. */
@@ -17,6 +17,7 @@ const STEP = 2;
 export class Echo implements Looker {
   readonly group = new Group();
   readonly material: ShaderMaterial;
+  readonly seesThrough = true;
   /** Seconds since the last ping. */
   private age = CHARGE;
 
@@ -58,11 +59,13 @@ function hiddenMaterial({ uniforms: { echoCentre, echoRun, echoRange } }: Skylig
       attribute vec4 traits;
       varying vec3 vAt, vNormal, vPlace;
       varying float vUnder;
+      ${PIECE_MATRIX}
       void main() {
-        vec4 at = modelViewMatrix * vec4(position, 1.0);
+        vec4 place = pieceMatrix() * vec4(position, 1.0);
+        vec4 at = modelViewMatrix * place;
         vAt = at.xyz;
         vNormal = normalMatrix * normal;
-        vPlace = (modelMatrix * vec4(position, 1.0)).xyz;
+        vPlace = (modelMatrix * place).xyz;
         vUnder = traits.y;
         gl_Position = projectionMatrix * at;
       }`,

@@ -1,11 +1,15 @@
 import {
   ACESFilmicToneMapping,
+  DirectionalLight,
+  InstancedMesh,
   LinearMipmapLinearFilter,
   PCFShadowMap,
   type PerspectiveCamera,
+  PointLight,
   RGBFormat,
   Scene,
   ShaderMaterial,
+  SpotLight,
   type Texture,
   UnsignedInt101111Type,
   Vector2,
@@ -46,13 +50,13 @@ function brightPass(scene: Texture): ShaderMaterial {
   });
 }
 
-/** Adds glow from ever blurrier copies of the bright picture, then turns light into screen colours. */
-function finalPass(scene: Texture, bright: Texture): ShaderMaterial {
+/** Glow from ever blurrier copies of the bright picture. */
+function blurPass(bright: Texture): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { scene: { value: scene }, bright: { value: bright }, texel: { value: new Vector2() } },
+    uniforms: { bright: { value: bright }, texel: { value: new Vector2() } },
     vertexShader: FULL_SCREEN,
     fragmentShader: `
-      uniform sampler2D scene, bright;
+      uniform sampler2D bright;
       uniform vec2 texel;
       varying vec2 vUv;
       vec3 blurred(float level) {
@@ -65,8 +69,21 @@ function finalPass(scene: Texture, bright: Texture): ShaderMaterial {
         return sum / 12.0;
       }
       void main() {
-        vec3 glow = blurred(1.0) * 0.30 + blurred(2.0) * 0.26 + blurred(3.0) * 0.22 + blurred(4.0) * 0.18 + blurred(5.0) * 0.14;
-        gl_FragColor = vec4(texture2D(scene, vUv).rgb + glow, 1.0);
+        gl_FragColor = vec4(blurred(1.0) * 0.30 + blurred(2.0) * 0.26 + blurred(3.0) * 0.22 + blurred(4.0) * 0.18 + blurred(5.0) * 0.14, 1.0);
+      }`,
+  });
+}
+
+/** Adds the glow, then turns light into screen colours. */
+function finalPass(scene: Texture, glow: Texture): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { scene: { value: scene }, glow: { value: glow } },
+    vertexShader: FULL_SCREEN,
+    fragmentShader: `
+      uniform sampler2D scene, glow;
+      varying vec2 vUv;
+      void main() {
+        gl_FragColor = vec4(texture2D(scene, vUv).rgb + texture2D(glow, vUv).rgb, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -87,14 +104,16 @@ export class Stage {
     generateMipmaps: true,
     minFilter: LinearMipmapLinearFilter,
   });
+  private readonly glow = new WebGLRenderTarget(1, 1, { ...LIGHT, depthBuffer: false });
   private readonly pickBright = new FullScreenQuad(brightPass(this.picture.texture));
-  private readonly finish = new FullScreenQuad(finalPass(this.picture.texture, this.bright.texture));
+  private readonly blur = new FullScreenQuad(blurPass(this.bright.texture));
+  private readonly finish = new FullScreenQuad(finalPass(this.picture.texture, this.glow.texture));
 
   constructor(
     canvas: HTMLCanvasElement,
     private readonly camera: PerspectiveCamera,
   ) {
-    this.renderer = new WebGLRenderer({ canvas, powerPreference: 'high-performance' });
+    this.renderer = new WebGLRenderer({ canvas, powerPreference: 'high-performance', antialias: false, depth: false });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     this.renderer.toneMapping = ACESFilmicToneMapping;
@@ -108,8 +127,31 @@ export class Stage {
     renderer.render(this.scene, this.camera);
     renderer.setRenderTarget(this.bright);
     this.pickBright.render(renderer);
+    renderer.setRenderTarget(this.glow);
+    this.blur.render(renderer);
     renderer.setRenderTarget(null);
     this.finish.render(renderer);
+  }
+
+  /**
+   * Draws everything once, hidden and unlit things too. The graphics card builds the code of a material when it first draws with it,
+   * and in the middle of the game that is a freeze.
+   */
+  warmUp(): void {
+    const restore: (() => void)[] = [];
+    this.scene.traverse((object) => {
+      const { visible, frustumCulled } = object;
+      object.visible = true;
+      object.frustumCulled = false;
+      restore.push(() => Object.assign(object, { visible, frustumCulled }));
+      if (object instanceof DirectionalLight || object instanceof PointLight || object instanceof SpotLight) object.shadow.needsUpdate = true;
+      if (object instanceof InstancedMesh && object.count === 0) {
+        object.count = 1;
+        restore.push(() => (object.count = 0));
+      }
+    });
+    this.render();
+    for (const undo of restore) undo();
   }
 
   private readonly resize = (): void => {
@@ -122,8 +164,9 @@ export class Stage {
     const small = new Vector2(Math.ceil(width / GLOW_SCALE), Math.ceil(height / GLOW_SCALE));
     this.picture.setSize(width, height);
     this.bright.setSize(small.x, small.y);
+    this.glow.setSize(small.x, small.y);
     this.uniform(this.pickBright, 'texel').set(1 / width, 1 / height);
-    this.uniform(this.finish, 'texel').set(1 / small.x, 1 / small.y);
+    this.uniform(this.blur, 'texel').set(1 / small.x, 1 / small.y);
   };
 
   private uniform(quad: FullScreenQuad, name: string): Vector2 {

@@ -1,99 +1,41 @@
-import { BufferAttribute, BufferGeometry, Color, type Data3DTexture, Group, Mesh, MeshStandardMaterial, Sphere, Vector3 } from 'three';
+import { Color, type Data3DTexture, Group, type Material, MeshDepthMaterial, MeshDistanceMaterial, MeshStandardMaterial, Vector3 } from 'three';
 import { Rock, ROCKS } from '@/config/rocks';
-import type { Formula } from '@/world/formula';
 import { CHUNK } from '@/world/grid';
-import type { Piece } from '@/world/rings';
-import type { Surface } from '@/world/surface';
-import { insertAfter, type Skylight, skylit } from './skylit';
+import { type Looker, PIECE_MATRIX } from './pages';
+import { insertAfter, replace, type Skylight, skylit } from './skylit';
 
 const color = (rock: Rock): { value: Color } => ({ value: new Color(ROCKS[rock].color) });
-
-/** Pieces of this level and finer cast shadows: together they cover the area the shadows are drawn for. */
-const CASTS = 0;
 
 /** The patterns of the material repeat after this way, m. Corners of all pieces fit into it, so there are no seams. */
 const REPEAT = 64;
 
-/** The ground: one mesh for every piece the world has drawn. */
-export class Terrain {
+/** The ground as it looks in the light. */
+export class Terrain implements Looker {
   readonly group = new Group();
+  readonly material: MeshStandardMaterial;
+  readonly seesThrough = false;
+  readonly shadow = { depth: placed(new MeshDepthMaterial(), 'ground-depth'), distance: placed(new MeshDistanceMaterial(), 'ground-distance') };
   /** The ball the drill would take now; a negative radius hides it. */
   readonly brush = { centre: { value: new Vector3() }, radius: { value: -1 } };
-  private readonly meshes = new Map<number, Mesh<BufferGeometry, MeshStandardMaterial>>();
-  private readonly material: MeshStandardMaterial;
 
-  constructor(
-    private readonly formula: Formula,
-    skylight: Skylight,
-    detail: Data3DTexture,
-  ) {
+  constructor(skylight: Skylight, detail: Data3DTexture) {
     this.material = groundMaterial(skylight, detail, this.brush);
     // First of all: the echo asks what the ground hides.
     this.group.renderOrder = -2;
   }
-
-  show({ key, level, corner, surface }: Piece): void {
-    const old = this.meshes.get(key);
-    if (!surface) {
-      if (old) this.hide(key);
-      return;
-    }
-    const geometry = shape(surface, CHUNK * 2 ** level);
-    if (old) {
-      old.geometry.dispose();
-      old.geometry = geometry;
-      return;
-    }
-    const mesh = new Mesh(geometry, this.material);
-    mesh.castShadow = level <= CASTS;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.matrix.setPosition(corner);
-    mesh.matrixWorldNeedsUpdate = true;
-    mesh.userData.level = level;
-    this.meshes.set(key, mesh);
-    this.group.add(mesh);
-  }
-
-  hide(key: number): void {
-    const mesh = this.meshes.get(key);
-    if (!mesh) return;
-    mesh.geometry.dispose();
-    this.group.remove(mesh);
-    this.meshes.delete(key);
-  }
-
-  /** Leaves out what lies behind the horizon: more than half of the planet. Down in the ground there is no horizon. */
-  cull(eye: Vector3): void {
-    const { low, high } = this.formula;
-    const height = eye.length();
-    const hasHorizon = height > low;
-    const horizon = Math.acos(Math.min(1, low / height));
-    const centre = new Vector3();
-    for (const mesh of this.meshes.values()) {
-      if (!hasHorizon || mesh.userData.level === 0) {
-        mesh.visible = true;
-        continue;
-      }
-      const { radius, center } = mesh.geometry.boundingSphere!;
-      const away = centre.setFromMatrixPosition(mesh.matrix).add(center).length();
-      const top = Math.min(high, away + radius);
-      const beyond = centre.angleTo(eye) - Math.asin(Math.min(1, radius / away));
-      mesh.visible = beyond < horizon + Math.acos(Math.min(1, low / top));
-    }
-  }
 }
 
-function shape({ positions, normals, rocks, traits, indices }: Surface, size: number): BufferGeometry {
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new BufferAttribute(normals, 3));
-  geometry.setAttribute('rocks', new BufferAttribute(rocks, 4, true));
-  geometry.setAttribute('traits', new BufferAttribute(traits, 4, true));
-  geometry.setIndex(new BufferAttribute(indices, 1));
-  // The cube with its skirts.
-  geometry.boundingSphere = new Sphere(new Vector3().setScalar(size / 2), size);
-  return geometry;
+/** Shader code of three.js that finds the place of a vertex by the texture of a `BatchedMesh` finds it by the vertex itself. */
+function placePieces(source: string): string {
+  return replace(replace(source, '#include <batching_pars_vertex>', PIECE_MATRIX), '#include <batching_vertex>', 'mat4 batchingMatrix = pieceMatrix();');
+}
+
+function placed<T extends Material>(material: T, key: string): T {
+  material.customProgramCacheKey = () => key;
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = placePieces(shader.vertexShader);
+  };
+  return material;
 }
 
 function groundMaterial(skylight: Skylight, detail: Data3DTexture, brush: Terrain['brush']): MeshStandardMaterial {
@@ -108,6 +50,7 @@ function groundMaterial(skylight: Skylight, detail: Data3DTexture, brush: Terrai
       brushCentre: brush.centre,
       brushRadius: brush.radius,
     });
+    shader.vertexShader = placePieces(shader.vertexShader);
     shader.vertexShader = insertAfter(
       shader.vertexShader,
       'common',
@@ -122,7 +65,7 @@ function groundMaterial(skylight: Skylight, detail: Data3DTexture, brush: Terrai
     shader.vertexShader = insertAfter(
       shader.vertexShader,
       'begin_vertex',
-      `vRocks = rocks; vTraits = traits; vPattern = position + mod(modelMatrix[3].xyz, ${REPEAT.toFixed(1)});`,
+      `vRocks = rocks; vTraits = traits; vPattern = position * batchingMatrix[0][0] + mod(corner.xyz * ${CHUNK.toFixed(1)}, ${REPEAT.toFixed(1)});`,
     );
     shader.fragmentShader = insertAfter(
       shader.fragmentShader,

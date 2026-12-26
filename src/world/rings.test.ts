@@ -6,6 +6,7 @@ import { Formula } from './formula';
 import { CHUNK, keyAt } from './grid';
 import { Planet } from './planet';
 import { type Piece, type Redraw, Rings } from './rings';
+import { vertices } from './testing';
 
 /** What the view would hold. */
 class Picture {
@@ -77,16 +78,11 @@ describe('rings of detail', () => {
     const key = keyAt(...(ground.clone().floor().toArray()));
     const [here, next] = [key, key + 1].map((k) => picture.pieces.get(k)!);
     const border = here.corner.x + CHUNK;
-    const line = ({ corner, surface }: Piece): string[] => {
-      const { positions } = surface!;
-      const places: string[] = [];
-      for (let i = 0; i < positions.length; i += 3) {
-        const [x, y, z] = [0, 1, 2].map((c) => corner.toArray()[c] + positions[i + c]);
-        // Vertices of the last layer of cells, without those that neighbours in other directions own.
-        if (x >= border - 0.5 && x < border + 0.5 && y > corner.y + 1 && y < corner.y + 15 && z > corner.z + 1 && z < corner.z + 15) places.push([x, y, z].map((v) => v.toFixed(3)).join());
-      }
-      return places;
-    };
+    // Vertices of the last layer of cells, without those that neighbours in other directions own.
+    const line = (piece: Piece): string[] =>
+      vertices(piece)
+        .filter(({ x, y, z }) => x >= border - 0.5 && x < border + 0.5 && y > here.corner.y + 1 && y < here.corner.y + 15 && z > here.corner.z + 1 && z < here.corner.z + 15)
+        .map((place) => place.toArray().join());
     const shared = new Set(line(next));
     const common = line(here).filter((place) => shared.has(place));
     expect(common.length).toBeGreaterThan(8);
@@ -102,13 +98,8 @@ test('a pit is still there when it is seen from afar', () => {
   const lowest = (): number => {
     const [piece] = picture.at(deep);
     if (!piece.surface) return Infinity;
-    const { positions } = piece.surface;
-    let low = Infinity;
-    for (let i = 0; i < positions.length; i += 3) {
-      const point = new Vector3(positions[i], positions[i + 1], positions[i + 2]).add(piece.corner);
-      if (point.distanceTo(ground) < 18) low = Math.min(low, point.length());
-    }
-    return low;
+    const near = vertices(piece).filter((place) => place.distanceTo(ground) < 18);
+    return Math.min(...near.map((place) => place.length()));
   };
   const eyes = [150, 400].map((away) => ground.clone().addScaledVector(new Vector3(1, 2, 3).cross(ground).normalize(), away));
   for (const eye of eyes) {

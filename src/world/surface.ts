@@ -4,18 +4,31 @@ import type { Cells } from './field';
 import type { Heights } from './formula';
 import { CHUNK, HALF } from './grid';
 
-/** Triangles of one piece of the ground, ready for the GPU. Places are counted from the piece's lowest corner, m. */
+/**
+ * Triangles of one piece of the ground, ready for the GPU. Every vertex carries the corner of its piece, so pieces from
+ * all over the planet can be drawn together.
+ */
 export interface Surface {
-  positions: Float32Array;
-  normals: Float32Array;
-  /** Shares of sand, soil, turf and stone in every vertex, 0…255. */
-  rocks: Uint8Array;
-  /** Share of crystal, 255 under the ground, share of loose rock, how closed-in the vertex is, 0…255. */
-  traits: Uint8Array;
+  /**
+   * `SHAPE` numbers a vertex, by fours: its place from the lowest corner of the piece, `STEPS` to a cell; its normal,
+   * up to `UNIT`; that corner in chunks and the size of a cell, m.
+   */
+  shape: Int16Array;
+  /**
+   * `LOOKS` bytes a vertex: shares of sand, soil, turf and stone; share of crystal, 255 under the ground, share of loose
+   * rock, how closed-in the vertex is.
+   */
+  looks: Uint8Array;
   indices: Uint16Array;
   /** From here on the indices belong to the skirt. */
   skirt: number;
 }
+
+export const SHAPE = 12;
+export const LOOKS = 8;
+/** Neighbours count from corners that are whole cells apart, so rounding never opens a gap between them. */
+export const STEPS = 1024;
+const UNIT = 32_767;
 
 /** A piece needs cells around it to know its neighbours' ground: this many below its lowest corner … */
 export const MARGIN = 3;
@@ -29,7 +42,7 @@ const EDGES: [a: number, b: number][] = [];
 for (let a = 0; a < 8; a++) for (const bit of [1, 2, 4]) if (!(a & bit)) EDGES.push([a, a | bit]);
 const AXES = [1, ROW, LAYER];
 
-/** Where a rock is written: 0–3 in `rocks`, 4 in `traits`; loose rock also counts as loose. The core needs no place: its depth tells it. */
+/** Where in the looks of a vertex a rock is written; loose rock also counts as loose. The core needs no place: its depth tells it. */
 const SLOT: Record<Rock, number> = {
   [Rock.None]: 3,
   [Rock.Sand]: 0,
@@ -57,21 +70,20 @@ const UNDER = 4;
  * `topAt` is the height of the untouched ground above a place.
  */
 export function buildSurface({ fill, kind }: Cells, size: number, corner: Vector3, topAt: Heights): Surface | null {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const rocks: number[] = [];
-  const traits: number[] = [];
+  const shape: number[] = [];
+  const looks: number[] = [];
   const indices: number[] = [];
+  const [cx, cy, cz] = [corner.x / CHUNK, corner.y / CHUNK, corner.z / CHUNK];
   borders.length = 0;
 
   const sample = (x: number, y: number, z: number): number => {
-    const cx = Math.floor(x);
-    const cy = Math.floor(y);
-    const cz = Math.floor(z);
-    const u = x - cx;
-    const v = y - cy;
-    const w = z - cz;
-    const i = cx + ROW * cy + LAYER * cz;
+    const h = Math.floor(x);
+    const k = Math.floor(y);
+    const l = Math.floor(z);
+    const u = x - h;
+    const v = y - k;
+    const w = z - l;
+    const i = h + ROW * k + LAYER * l;
     const j = i + LAYER;
     const near = (fill[i] * (1 - u) + fill[i + 1] * u) * (1 - v) + (fill[i + ROW] * (1 - u) + fill[i + ROW + 1] * u) * v;
     const far = (fill[j] * (1 - u) + fill[j + 1] * u) * (1 - v) + (fill[j + ROW] * (1 - u) + fill[j + ROW + 1] * u) * v;
@@ -104,7 +116,7 @@ export function buildSurface({ fill, kind }: Cells, size: number, corner: Vector
         const pz = z + sz / count;
         const id = (ids[i] = borders.length);
         const place = (c: number): number => (c - MARGIN + 0.5) * size;
-        positions.push(place(px), place(py), place(pz));
+        const [wx, wy, wz] = [corner.x + place(px), corner.y + place(py), corner.z + place(pz)];
 
         let nx = sample(px - 1, py, pz) - sample(px + 1, py, pz);
         let ny = sample(px, py - 1, pz) - sample(px, py + 1, pz);
@@ -112,13 +124,14 @@ export function buildSurface({ fill, kind }: Cells, size: number, corner: Vector
         let length = Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (length < 0.3) {
           // Both sides of a thin sheet cancel out; the direction away from the planet is as good as any.
-          [nx, ny, nz] = [corner.x + place(px), corner.y + place(py), corner.z + place(pz)];
+          [nx, ny, nz] = [wx, wy, wz];
           length = Math.sqrt(nx * nx + ny * ny + nz * nz);
         }
         nx /= length;
         ny /= length;
         nz /= length;
-        normals.push(nx, ny, nz);
+        const step = (c: number): number => Math.round((c - MARGIN + 0.5) * STEPS);
+        shape.push(step(px), step(py), step(pz), 0, Math.round(nx * UNIT), Math.round(ny * UNIT), Math.round(nz * UNIT), 0, cx, cy, cz, size);
 
         shares.fill(0);
         let looseness = 0;
@@ -131,11 +144,10 @@ export function buildSurface({ fill, kind }: Cells, size: number, corner: Vector
           total += amount;
         }
         const scale = 255 / total;
-        rocks.push(shares[0] * scale, shares[1] * scale, shares[2] * scale, shares[3] * scale);
         const closed = sample(px + nx * 0.6, py + ny * 0.6, pz + nz * 0.6) * 0.5 + sample(px + nx * 1.5, py + ny * 1.5, pz + nz * 1.5) * 0.5;
-        const [wx, wy, wz] = [corner.x + place(px), corner.y + place(py), corner.z + place(pz)];
         const r = Math.sqrt(wx * wx + wy * wy + wz * wz);
-        traits.push(shares[4] * scale, r < topAt(wx, wy, wz, r) - UNDER * size ? 255 : 0, looseness * scale, closed);
+        const under = r < topAt(wx, wy, wz, r) - UNDER * size ? 255 : 0;
+        looks.push(shares[0] * scale, shares[1] * scale, shares[2] * scale, shares[3] * scale, shares[4] * scale, under, looseness * scale, closed);
         borders.push(side(x, 1) | side(y, 4) | side(z, 16));
 
         if (x < MARGIN || y < MARGIN || z < MARGIN) continue;
@@ -153,35 +165,23 @@ export function buildSurface({ fill, kind }: Cells, size: number, corner: Vector
   }
   if (indices.length === 0) return null;
   const skirt = indices.length;
-  hangSkirt(positions, normals, rocks, traits, indices, size);
-  return {
-    positions: new Float32Array(positions),
-    normals: new Float32Array(normals),
-    rocks: new Uint8Array(rocks),
-    traits: new Uint8Array(traits),
-    indices: new Uint16Array(indices),
-    skirt,
-  };
+  hangSkirt(shape, looks, indices);
+  return { shape: Int16Array.from(shape), looks: Uint8Array.from(looks), indices: Uint16Array.from(indices), skirt };
 }
 
 /** Which of the two sides along an axis a layer of vertices belongs to. */
 const side = (c: number, bit: number): number => (c === MARGIN - 1 ? bit : c === MARGIN + CHUNK - 1 ? bit * 2 : 0);
 
 /** Triangles come in pairs that share the edge between their first and last corner; the other four edges may be open. */
-function hangSkirt(positions: number[], normals: number[], rocks: number[], traits: number[], indices: number[], size: number): void {
+function hangSkirt(shape: number[], looks: number[], indices: number[]): void {
   const lowered = new Map<number, number>();
   const lower = (id: number): number => {
     const known = lowered.get(id);
     if (known !== undefined) return known;
-    const copy = positions.length / 3;
-    for (let c = 0; c < 3; c++) {
-      positions.push(positions[id * 3 + c] - normals[id * 3 + c] * size);
-      normals.push(normals[id * 3 + c]);
-    }
-    for (let c = 0; c < 4; c++) {
-      rocks.push(rocks[id * 4 + c]);
-      traits.push(traits[id * 4 + c]);
-    }
+    const copy = looks.length / LOOKS;
+    const from = id * SHAPE;
+    for (let c = 0; c < SHAPE; c++) shape.push(shape[from + c] - (c < 3 ? Math.round((shape[from + 4 + c] / UNIT) * STEPS) : 0));
+    for (let c = 0; c < LOOKS; c++) looks.push(looks[id * LOOKS + c]);
     lowered.set(id, copy);
     return copy;
   };

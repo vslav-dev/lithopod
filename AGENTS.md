@@ -1,6 +1,6 @@
 # Lithopod
 
-Tech demo in the browser: a big diggable planet and a six-legged walking robot. TypeScript + three.js + Vite. Design and decisions: `plans/01-lithopod.design-doc.md` (robot, rocks), `plans/02-big-planet.design-doc.md` (planet, saving, threads), `plans/03-caves.design-doc.md` (caves).
+Tech demo in the browser: a big diggable planet and a six-legged walking robot. TypeScript + three.js + Vite. Design and decisions: `plans/01-lithopod.design-doc.md` (robot, rocks), `plans/02-big-planet.design-doc.md` (planet, saving, threads), `plans/03-caves.design-doc.md` (caves), `plans/05-performance.design-doc.md` (speed: what was measured, what helped and what did not).
 
 ## Commands
 
@@ -35,14 +35,14 @@ Version: any change, new features included, bumps only the patch. Minor and majo
   - `field.ts` — sampling, rays and normals, all the robot knows about the ground; `mirror.ts` — the same on the page's side of the thread
   - `ground.ts` — the only entry for changes: drill, pour, tick
   - `slide.ts` — loose rock flows near the robot; `islands.ts` — cut-off rock falls
-  - `rings.ts` — which pieces to draw and how fine; `surface.ts` — triangles of one piece; `daylight.ts` — sky and crystal light around the robot
+  - `rings.ts` — which pieces to draw and how fine; `surface.ts` — triangles of one piece, packed as the graphics card reads them; `daylight.ts` — sky and crystal light around the robot, its next window is measured ahead in portions
   - `world.ts` — one tick: orders in, news out
 - `src/robot` — the walker
   - `robot.ts` — the hull: support, turning, pushing off the ground, side thrusters in the air
   - `gait.ts` — where and when the feet step: two tripods, hanging, fidgeting
   - `leg.ts` — the pose of five segments between the hull and a foot
   - `body.ts` — springs that give the hull weight; only for the eye, collisions use `robot.position`
-- `src/view` — three.js: ground material, robot model, camera, debris, props, sky, stage; `hologram.ts` — the map in the corner; `echo.ts` — the ping that shows caves through the rock; `scan.ts` — triangles for both, the same as in the ground; `layers.ts` — lines of height for both; `crystal.ts` — the colour of crystal by place, for code and shaders
+- `src/view` — three.js: ground material, robot model, camera, debris, props, sky, stage; `pages.ts` — buffers with the triangles of the ground, shared by everybody who draws it; `hologram.ts` — the map in the corner; `echo.ts` — the ping that shows caves through the rock; `layers.ts` — lines of height for both; `crystal.ts` — the colour of crystal by place, for code and shaders
 - `src/app` — frame loop, input, sound, HUD
   - `world-worker.ts` — the world in its own thread; `link.ts` — the page's end of the line; `protocol.ts` — the messages
   - `storage.ts` — saves in IndexedDB; `address.ts` — which planet to open; `settings.ts` — sliders and switches in Local Storage
@@ -54,6 +54,10 @@ Version: any change, new features included, bumps only the patch. Minor and majo
 - A new rock is a row in `src/config/rocks.ts` plus its slot in `surface.ts` and its colours in `view/terrain.ts`.
 - A new hall is a row in `HALLS` in `world/halls.ts`: what is cut out, what rock is put back, where the crystals are. Nothing of a region may reach farther than `REACH`.
 - A new switch in the menu is a row in `SWITCHES` in `src/config/tuning.ts`.
+- Whoever draws the ground is a `Looker` in `Pages`: one call draws a whole page. Meshes of their own for pieces, legs or props bring the freezes back.
+- Buffers that are drawn every frame are rewritten as a whole, never in part: the driver copies all of a busy buffer for every part.
+- `Stage.warmUp` draws everything once behind the loading screen. What is created later compiles in the middle of the game.
+- Interface parts that change during play have a layer of their own in `style.css`.
 - The ground is drawn first, the echo right after it, everything else later: the echo shows what the ground hides, not what the robot does.
 - `Planet.set` marks chunks for redrawing and saving. Writing to a block directly is only for the formula.
 - Solid rock only wears away: it never grows and keeps the kind the formula gave it. The save relies on it. Whatever is added is loose.

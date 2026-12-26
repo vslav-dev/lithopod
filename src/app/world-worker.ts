@@ -61,7 +61,7 @@ function work(orders: Orders, at: Pose, knobs: typeof tuning): void {
 function buffers({ shown, light }: News): Transferable[] {
   const arrays: ArrayBufferView[] = light ? [light.data] : [];
   for (const { surface, cells } of shown) {
-    if (surface) arrays.push(surface.positions, surface.normals, surface.rocks, surface.traits, surface.indices);
+    if (surface) arrays.push(surface.shape, surface.looks, surface.indices);
     if (cells) arrays.push(cells.fill, cells.kind);
   }
   return arrays.map(({ buffer }) => buffer as ArrayBuffer);

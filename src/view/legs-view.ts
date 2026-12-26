@@ -1,9 +1,10 @@
 import {
   type BufferGeometry,
   CylinderGeometry,
-  type Group,
+  DynamicDrawUsage,
+  Group,
+  InstancedMesh,
   Matrix4,
-  Mesh,
   type MeshStandardMaterial,
   Vector3,
 } from 'three';
@@ -62,55 +63,60 @@ const PISTONS = [
 const SLEEVE = mergeGeometries([tube(FRAME, 1, 1, 0), tube(SHELL, 1.1, 0.13, 0.8), tube(RUBBER, 1.05, 0.07, 0.93)]);
 const ROD = tube(STEEL, 0.59, 1, 0);
 
-const x = new Vector3();
-const y = new Vector3();
-const z = new Vector3();
-const basis = new Matrix4();
-const start = new Vector3();
-const end = new Vector3();
-
-/** One leg: five rigid segments and two pistons that slide as the joints bend. */
-export class LegView {
-  private readonly segments: Mesh[];
-  private readonly pistons: { sleeve: Mesh; rod: Mesh }[];
+/** All legs of the robot: five rigid segments each and two pistons that slide as the joints bend. Equal parts of all legs are drawn by one call. */
+export class LegsView {
+  readonly group = new Group();
+  private readonly segments: InstancedMesh[];
+  private readonly sleeves: InstancedMesh;
+  private readonly rods: InstancedMesh;
 
   /** The material must take its colours from the vertices. */
-  constructor(parent: Group, material: MeshStandardMaterial) {
-    const add = (geometry: BufferGeometry): Mesh => {
-      const mesh = new Mesh(geometry, material);
+  constructor(
+    private readonly legs: readonly Leg[],
+    material: MeshStandardMaterial,
+  ) {
+    const copies = (geometry: BufferGeometry, inLeg: number): InstancedMesh => {
+      const mesh = new InstancedMesh(geometry, material, legs.length * inLeg);
+      mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.castShadow = mesh.receiveShadow = true;
-      parent.add(mesh);
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
       return mesh;
     };
-    this.segments = SEGMENTS.map(add);
-    this.pistons = PISTONS.map(() => ({ sleeve: add(SLEEVE), rod: add(ROD) }));
+    this.segments = SEGMENTS.map((segment) => copies(segment, 1));
+    this.sleeves = copies(SLEEVE, PISTONS.length);
+    this.rods = copies(ROD, PISTONS.length);
   }
 
-  update({ joints, hinge }: Leg): void {
-    this.segments.forEach((segment, i) => {
-      lay(segment, joints[i], joints[i + 1], hinge);
-      segment.updateMatrix();
+  /** Places are counted from the hull: whole ones are too coarse for the graphics card kilometres away from the planet's centre. */
+  update(hull: Vector3): void {
+    this.group.position.copy(hull);
+    this.legs.forEach(({ joints, hinge }, leg) => {
+      const knots = joints.map((joint) => joint.clone().sub(hull));
+      const frames = this.segments.map((segment, i) => {
+        const frame = along(knots[i], knots[i + 1], hinge);
+        segment.setMatrixAt(leg, frame);
+        return frame;
+      });
+      PISTONS.forEach(({ from, at, to, end, thick }, i) => {
+        const start = at.clone().applyMatrix4(frames[from]);
+        const tail = end.clone().applyMatrix4(frames[to]);
+        const length = start.distanceTo(tail);
+        const slot = leg * PISTONS.length + i;
+        this.sleeves.setMatrixAt(slot, along(start, tail, hinge, thick, Math.min(0.4, length * 0.7)));
+        this.rods.setMatrixAt(slot, along(tail, start, hinge, thick, length * 0.8));
+      });
     });
-    PISTONS.forEach(({ from, at, to, end: tail, thick }, i) => {
-      start.copy(at).applyMatrix4(this.segments[from].matrix);
-      end.copy(tail).applyMatrix4(this.segments[to].matrix);
-      const length = start.distanceTo(end);
-      const { sleeve, rod } = this.pistons[i];
-      lay(sleeve, start, end, hinge);
-      sleeve.scale.set(thick, thick, Math.min(0.4, length * 0.7));
-      lay(rod, end, start, hinge);
-      rod.scale.set(thick, thick, length * 0.8);
-    });
+    for (const { instanceMatrix } of [...this.segments, this.sleeves, this.rods]) instanceMatrix.needsUpdate = true;
   }
 }
 
-/** Points a mesh along z from one point to another with x as close to the hinge as it gets. */
-function lay(mesh: Mesh, from: Vector3, to: Vector3, hinge: Vector3): void {
-  z.subVectors(to, from).normalize();
-  x.copy(hinge).addScaledVector(z, -hinge.dot(z)).normalize();
-  y.crossVectors(z, x);
-  mesh.position.copy(from);
-  mesh.quaternion.setFromRotationMatrix(basis.makeBasis(x, y, z));
+/** The frame of a part that runs along z from one place to another, with x as close to the hinge as it gets. */
+function along(from: Vector3, to: Vector3, hinge: Vector3, thick = 1, length = 1): Matrix4 {
+  const z = to.clone().sub(from).normalize();
+  const x = hinge.clone().addScaledVector(z, -hinge.dot(z)).normalize();
+  const y = z.clone().cross(x);
+  return new Matrix4().makeBasis(x.multiplyScalar(thick), y.multiplyScalar(thick), z.multiplyScalar(length)).setPosition(from);
 }
 
 function tube(color: number, radius: number, length: number, z: number, x = 0, y = 0, tip = radius): BufferGeometry {

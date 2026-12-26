@@ -7,6 +7,8 @@ import { CELLS, CHUNK, FULL } from './grid';
 import { Ground, TICK } from './ground';
 import type { Hall } from './halls';
 import { Planet, type Source } from './planet';
+import type { Piece } from './rings';
+import { SHAPE, STEPS } from './surface';
 
 /** A smooth ball of stone, with a coat of another rock when its depth is given. */
 export function ball(radius: number, coat: Rock = Rock.Stone, depth = 0, isLoose = false): Source {
@@ -73,4 +75,11 @@ export function isWay(planet: Planet, radius: number, from: Vector3, isThere: (a
     }
   }
   return false;
+}
+
+/** Places of all vertices of a piece, m. */
+export function vertices({ corner, level, surface }: Piece): Vector3[] {
+  const { shape } = surface!;
+  const cell = 2 ** level / STEPS;
+  return Array.from({ length: shape.length / SHAPE }, (_, i) => new Vector3().fromArray(shape, i * SHAPE).multiplyScalar(cell).add(corner));
 }

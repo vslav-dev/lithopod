@@ -61,7 +61,7 @@ export class Skylight {
 type Patch = (shader: WebGLProgramParametersWithUniforms) => void;
 
 /** Replaces code of three.js and fails loudly if a new version renames it. */
-function replace(source: string, from: string, to: string): string {
+export function replace(source: string, from: string, to: string): string {
   if (!source.includes(from)) throw new Error(`Shader code is missing: ${from}`);
   return source.replace(from, to);
 }
@@ -86,6 +86,9 @@ export function skylit(material: MeshStandardMaterial, skylight: Skylight, key: 
       'begin_vertex',
       `
       vec4 place = vec4(transformed, 1.0);
+      #ifdef USE_BATCHING
+        place = batchingMatrix * place;
+      #endif
       #ifdef USE_INSTANCING
         place = instanceMatrix * place;
       #endif

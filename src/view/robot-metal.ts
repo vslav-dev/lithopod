@@ -49,15 +49,21 @@ function makeGrain(): DataTexture {
 
 const grain = makeGrain();
 
-export function robotMetal(light: Skylight, part = 0): MeshStandardMaterial {
+export function robotMetal(light: Skylight): MeshStandardMaterial {
   return skylit(new MeshStandardMaterial({ vertexColors: true }), light, 'robot-metal', (shader) => {
-    shader.uniforms.wearOffset = { value: part * 3.71 };
     shader.uniforms.grain = { value: grain };
-    shader.vertexShader = insertAfter(shader.vertexShader, 'common', 'attribute float finish; varying vec3 vFinish; varying vec3 vPart;');
-    shader.vertexShader = insertAfter(shader.vertexShader, 'begin_vertex', 'vFinish = vec3(uv, finish); vPart = position;');
-    shader.fragmentShader = insertAfter(shader.fragmentShader, 'common', 'uniform sampler2D grain; uniform float wearOffset; varying vec3 vFinish; varying vec3 vPart;');
+    shader.vertexShader = insertAfter(shader.vertexShader, 'common', 'attribute float finish; varying vec3 vFinish; varying vec3 vPart; varying float vWear;');
+    // Copies of one part wear in different places.
+    shader.vertexShader = insertAfter(shader.vertexShader, 'begin_vertex', `
+      vFinish = vec3(uv, finish);
+      vPart = position;
+      vWear = 0.0;
+      #ifdef USE_INSTANCING
+        vWear = float(gl_InstanceID + 1) * 3.71;
+      #endif`);
+    shader.fragmentShader = insertAfter(shader.fragmentShader, 'common', 'uniform sampler2D grain; varying vec3 vFinish; varying vec3 vPart; varying float vWear;');
     shader.fragmentShader = insertAfter(shader.fragmentShader, 'metalnessmap_fragment', `
-      vec2 p = vPart.xy + vec2(0.63, -0.81) * vPart.z + wearOffset;
+      vec2 p = vPart.xy + vec2(0.63, -0.81) * vPart.z + vWear;
       float fleck = texture2D(grain, p * 0.25).r;
       float stain = texture2D(grain, p * 0.048).r;
       float scratch = texture2D(grain, p * vec2(0.07, 0.74)).r;

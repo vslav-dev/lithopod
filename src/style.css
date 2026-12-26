@@ -65,6 +65,14 @@ body {
   position: absolute;
   top: 0;
   left: 0;
+}
+
+/* What changes in the game gets a small picture of its own: otherwise every new number repaints a quarter of the screen. */
+.aim,
+.cave,
+.place,
+.cargo,
+.echo {
   will-change: transform;
 }
 

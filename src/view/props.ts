@@ -19,13 +19,13 @@ import type { Debris } from './debris';
 import { insertAfter, type Skylight, skylit } from './skylit';
 
 const UP = new Vector3(0, 1, 0);
-const HIDDEN = new Matrix4().makeScale(0, 0, 0);
 
-/** All things of one kind in one mesh. Places of those that are gone are used again. */
+/** All things of one kind in one mesh, without gaps: the last one takes the slot of the one that is gone. */
 interface Kind {
   mesh: InstancedMesh;
   rock: Rock;
-  free: number[];
+  most: number;
+  placed: Placed[];
   size: (random: () => number) => Vector3;
 }
 
@@ -102,31 +102,38 @@ export class Props {
     mesh.frustumCulled = false;
     mesh.count = 0;
     this.group.add(mesh);
-    return { mesh, rock, size, free: Array.from({ length: most }, (_, i) => most - 1 - i) };
+    return { mesh, rock, most, placed: [], size };
   }
 
   private place(growth: Growth): Placed | null {
     const kind = this.kinds[growth.thing];
-    const slot = kind.free.pop();
-    if (slot === undefined) return null;
+    const slot = kind.placed.length;
+    if (slot === kind.most) return null;
     const random = seeded(growth.luck * 2 ** 32);
     const lean = new Vector3(random() - 0.5, random() - 0.5, random() - 0.5).setLength(0.35);
     const turn = new Quaternion().setFromUnitVectors(UP, lean.add(growth.normal).normalize());
     turn.multiply(new Quaternion().setFromAxisAngle(UP, random() * 2 * Math.PI));
-    kind.mesh.count = Math.max(kind.mesh.count, slot + 1);
     this.write(kind, slot, new Matrix4().compose(growth.at, turn, kind.size(random)));
-    return { growth, slot };
+    const placed = { growth, slot };
+    kind.placed.push(placed);
+    kind.mesh.count = kind.placed.length;
+    return placed;
   }
 
   private remove({ growth, slot }: Placed): void {
     const kind = this.kinds[growth.thing];
-    this.write(kind, slot, HIDDEN);
-    kind.free.push(slot);
+    const last = kind.placed.pop()!;
+    kind.mesh.count = kind.placed.length;
+    if (last.slot === slot) return;
+    const matrix = new Matrix4();
+    kind.mesh.getMatrixAt(last.slot, matrix);
+    this.write(kind, slot, matrix);
+    last.slot = slot;
+    kind.placed[slot] = last;
   }
 
   private write({ mesh }: Kind, slot: number, matrix: Matrix4): void {
     mesh.setMatrixAt(slot, matrix);
-    mesh.instanceMatrix.addUpdateRange(slot * 16, 16);
     mesh.instanceMatrix.needsUpdate = true;
   }
 }

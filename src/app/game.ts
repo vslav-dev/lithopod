@@ -8,9 +8,9 @@ import { detailTexture } from '@/view/detail';
 import { Debris } from '@/view/debris';
 import { Echo } from '@/view/echo';
 import { Hologram } from '@/view/hologram';
+import { Pages } from '@/view/pages';
 import { Props } from '@/view/props';
 import { RobotView } from '@/view/robot-view';
-import { Scan } from '@/view/scan';
 import { Sky } from '@/view/sky';
 import { Skylight } from '@/view/skylit';
 import { Stage } from '@/view/stage';
@@ -71,7 +71,7 @@ export class Game {
   private readonly compass: Compass;
   private readonly sound = new Sound();
   private readonly terrain: Terrain;
-  private readonly scan: Scan;
+  private readonly ground: Pages;
   private readonly skylight: Skylight;
   private readonly sky: Sky;
   private readonly walker: RobotView;
@@ -106,7 +106,7 @@ export class Game {
     const sun = start.clone().multiplyScalar(0.75).addScaledVector(east, 0.8).normalize();
     this.compass = new Compass(start, north);
     this.skylight = new Skylight(sun, bottom);
-    this.terrain = new Terrain(this.formula, this.skylight, detailTexture());
+    this.terrain = new Terrain(this.skylight, detailTexture());
     this.sky = new Sky(sun);
     this.walker = new RobotView(this.robot, this.skylight);
     this.debris = new Debris(this.mirror, this.skylight);
@@ -118,7 +118,7 @@ export class Game {
     const parts = [this.sky, this.terrain, this.walker, this.beam, this.debris, this.props, this.echo];
     this.stage.scene.add(...parts.map(({ group }) => group), this.sky.light, this.sky.light.target);
     this.map = new Hologram(north);
-    this.scan = new Scan([this.map, this.echo]);
+    this.ground = new Pages(this.formula, [this.terrain, this.echo, this.map]);
     this.placeMap();
     window.addEventListener('resize', () => this.refresh());
     this.input = new Input(canvas, (code) => this.press(code), (playing) => {
@@ -214,15 +214,13 @@ export class Game {
   /** Everything the world changed becomes visible and solid in the same frame. */
   private receive(news: News): void {
     for (const key of news.hidden) {
-      this.terrain.hide(key);
-      this.scan.hide(key);
+      this.ground.hide(key);
       // Keys of the finest pieces are the keys of their chunks.
       this.mirror.drop(key);
       this.props.hide(key);
     }
     for (const piece of news.shown) {
-      this.terrain.show(piece);
-      this.scan.show(piece);
+      this.ground.show(piece);
       if (!piece.cells) continue;
       this.mirror.put(chunkOf(piece), piece.cells);
       this.props.show(chunkOf(piece), piece.growths);
@@ -300,6 +298,7 @@ export class Game {
     this.camera.reset();
     this.arrival = null;
     this.isHere = true;
+    this.stage.warmUp();
     this.hud.showLoading(false);
   }
 
@@ -363,7 +362,7 @@ export class Game {
     this.beam.update(walker.muzzle, input.drilling ? ahead : null, this.time);
     terrain.brush.radius.value = aim && input.playing ? tuning.drillRadius : -1;
     if (aim) terrain.brush.centre.value.copy(aim.point);
-    terrain.cull(camera.camera.position);
+    this.ground.follow(camera.camera.position);
     this.debris.update(dt, window.innerHeight);
     this.echo.update(dt);
     this.sky.follow(camera.camera.position, robot.position);

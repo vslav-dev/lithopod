@@ -29,7 +29,7 @@ import {
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { MapLight, MapMode, switches, tuning } from '@/config/tuning';
 import { LAYER_LINE } from './layers';
-import type { Looker } from './scan';
+import { type Looker, PIECE_MATRIX } from './pages';
 
 /** A map that stays upright is looked at from above at this angle, so that what is ahead is not hidden behind what is near. */
 const TILT = MathUtils.degToRad(35);
@@ -67,6 +67,7 @@ export function stance(mode: MapMode, { position, look, top }: Viewer, pole: Vec
 export class Hologram implements Looker {
   readonly group = new Scene();
   readonly material = surfaceMaterial();
+  readonly seesThrough = true;
   private readonly camera = new PerspectiveCamera(2 * MathUtils.radToDeg(Math.asin(1 / AWAY)), 1);
   /** The arrow and what stands around it: the horizon, the way up and the way north. */
   private readonly marks = new Scene();
@@ -161,14 +162,16 @@ const VERTEX = `
   attribute vec4 traits;
   varying vec3 vAt, vNormal, vAway;
   varying float vUnder, vHeight, vShine;
+  ${PIECE_MATRIX}
   void main() {
-    vec4 at = modelViewMatrix * vec4(position, 1.0);
+    vec4 place = pieceMatrix() * vec4(position, 1.0);
+    vec4 at = modelViewMatrix * place;
     vAt = at.xyz;
     vAway = (at.xyz + vec3(0.0, 0.0, middle)) / range;
     vShine = 0.5 + 0.5 * side * vAway.z;
     vNormal = normalMatrix * normal;
     vUnder = traits.y;
-    vHeight = length((modelMatrix * vec4(position, 1.0)).xyz);
+    vHeight = length((modelMatrix * place).xyz);
     gl_Position = projectionMatrix * at;
   }`;
 

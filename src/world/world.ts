@@ -82,11 +82,11 @@ export class World {
     this.scatter = new Scatter(this.planet, this.formula);
   }
 
-  /** Adds detail around the robot for about this long, ms. Returns false when there is nothing left to do. */
+  /** Adds light and detail around the robot for about this long, ms. Returns false when there is nothing left to do. */
   improve(robot: Vector3, time: number): boolean {
     const end = performance.now() + time;
     this.isWhole = false;
-    while (performance.now() < end && !this.isWhole) this.isWhole = !this.rings.improve(robot);
+    while (performance.now() < end && !this.isWhole) this.isWhole = !this.daylight.prepare(robot) && !this.rings.improve(robot);
     return !this.isWhole;
   }
 
@@ -102,7 +102,7 @@ export class World {
     planet.dirty.clear();
 
     const { shown, hidden } = rings.takeRedraw();
-    const light = this.ticks % RELIGHT_EVERY === 0 ? daylight.refresh(robot) : null;
+    const light = daylight.canMove || this.ticks % RELIGHT_EVERY === 0 ? daylight.refresh() : null;
     if (++this.ticks % FORGET_EVERY === 0) {
       planet.evict(robot, MEMORY);
       this.scatter.evict(robot, MEMORY);
