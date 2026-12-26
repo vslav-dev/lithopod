@@ -55,7 +55,7 @@ export class Robot implements Motion {
   working = false;
   /** 0 falls, 1 is fully carried by its feet. */
   support = 0;
-  /** Hangs on the walls with nothing under the hull. */
+  /** Spans a shaft on its rim or opposing walls. */
   braced = false;
   /** Push of the small side thrusters, m/s²; zero while any foot stands. */
   readonly thrust = new Vector3();
@@ -108,7 +108,7 @@ export class Robot implements Motion {
     const floor = this.distanceTo(-1, tuning.ride + BELOW);
     this.plan(drive, floor);
     this.gait.update(dt, this);
-    this.weigh();
+    this.weigh(floor);
     this.push(dt, drive, floor);
     this.legs.forEach(({ foot }, i) => this.footSpeeds[i].subVectors(foot, this.footSpeeds[i]).divideScalar(dt));
     this.steer(dt, drive);
@@ -127,9 +127,11 @@ export class Robot implements Motion {
   }
 
   /** Counts how well the feet hold, and the blow when they catch a falling hull. */
-  private weigh(): void {
+  private weigh(floor: number | null): void {
+    this.braced = floor === null && this.gait.spansGap(this);
     const held = this.legs.reduce((sum, { planted, stand }) => sum + (planted && stand ? stand.hold : 0), 0);
-    const support = this.airborne > 0 ? 0 : clamp(held / ENOUGH, 0, 1);
+    const stable = floor !== null || this.braced;
+    const support = stable && this.airborne === 0 ? clamp(held / ENOUGH, 0, 1) : 0;
     const fall = -this.velocity.dot(this.up);
     if (this.support < 0.4 && support >= 0.4 && fall > 1) {
       this.landing = fall;
@@ -177,7 +179,7 @@ export class Robot implements Motion {
   /** Plan once so that feet and hull use the same course and speed. */
   private plan(drive: Drive, floor: number | null): void {
     const stands = this.stands();
-    this.braced = floor === null && stands.length > 0;
+    this.braced = floor === null && this.gait.spansGap(this);
     const pace = stands.length > 0 ? stands.reduce((sum, { rock }) => sum + ROCKS[rock].pace, 0) / stands.length : 1;
     const speed = tuning.speed * drive.haste * pace * (this.braced ? 0.7 : 1);
     const turnSpeed = Math.abs(this.turning) * STANCE;

@@ -212,3 +212,33 @@ test.concurrent('an echo shows caves through the rock, then has to charge', asyn
   expect(errors).toEqual([]);
   await page.close();
 });
+
+test('walker: hull, drill and leg assemblies from both sides', async () => {
+  const { page, errors } = await open();
+  try {
+    await play(page);
+    await page.waitForFunction(() => window.game.robot.legs.every((leg) => leg.planted));
+    await page.evaluate(() => {
+      const { stage } = window.game;
+      stage.renderer.setAnimationLoop(null);
+      for (const child of document.body.children) {
+        if (child instanceof HTMLElement && !child.contains(stage.renderer.domElement)) child.hidden = true;
+      }
+    });
+    for (const side of [1, -1]) {
+      await page.evaluate((sign) => {
+        const { camera, robot, stage } = window.game;
+        const { position, up, forward, right } = robot.body;
+        camera.camera.position.copy(position).addScaledVector(forward, 5.5 * sign).addScaledVector(right, sign > 0 ? 3.8 : 1.6).addScaledVector(up, sign > 0 ? 2.1 : 3.5);
+        camera.camera.up.copy(up);
+        camera.camera.lookAt(position.clone().addScaledVector(up, -0.13));
+        stage.render();
+      }, side);
+      expect(await blank(page)).toBeLessThan(90);
+      await shot(page, side > 0 ? '80-walker-front' : '81-walker-rear');
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await page.close();
+  }
+});

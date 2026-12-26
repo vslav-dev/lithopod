@@ -1,59 +1,66 @@
 import {
-  BoxGeometry,
   type BufferGeometry,
-  Color,
   CylinderGeometry,
-  Float32BufferAttribute,
   type Group,
   Matrix4,
   Mesh,
   type MeshStandardMaterial,
-  SphereGeometry,
   Vector3,
 } from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { COXA, FEMUR, type Leg, METATARSUS, TARSUS, TIBIA } from '@/robot/leg';
+import { coat, FRAME, PAINT, RUBBER, SHELL, STEEL } from './robot-metal';
 
-const SHELL = 0xd8d5cc;
-const DARK = 0x2b2f38;
-const ACCENT = 0xe2752a;
-const STEEL = 0x9aa3ad;
-
-/** Shapes of the segments. Each starts at its joint and runs along z; x is the hinge, y the outer side. */
+/** Each link runs along z. The hinge is x, the outside of the leg is y. */
 const SEGMENTS: BufferGeometry[] = [
-  mergeGeometries([box(DARK, COXA, [0.2, 0.2], [0.15, 0.17])]),
   mergeGeometries([
-    joint(DARK, 0.13, 0.26),
-    box(DARK, FEMUR, [0.09, 0.14], [0.08, 0.1]),
-    box(SHELL, FEMUR * 0.86, [0.05, 0.25], [0.045, 0.16], { x: 0.085, z: 0.08 }),
-    box(SHELL, FEMUR * 0.86, [0.05, 0.25], [0.045, 0.16], { x: -0.085, z: 0.08 }),
-    box(ACCENT, 0.13, [0.225, 0.215], [0.222, 0.205], { z: 0.66 }),
+    beam(FRAME, COXA, 0.24, 0.24, 0.82),
+    tube(STEEL, 0.14, 0.05, 0.18),
   ]),
   mergeGeometries([
-    joint(ACCENT, 0.125, 0.25),
-    box(DARK, 0.3, [0.1, 0.12], [0.1, 0.12]),
-    box(SHELL, TIBIA * 0.78, [0.15, 0.17], [0.1, 0.12], { z: 0.17 }),
-    box(DARK, TIBIA * 0.3, [0.07, 0.08], [0.07, 0.08], { z: TIBIA * 0.7 }),
+    ...joint(0.155, 0.31),
+    beam(FRAME, FEMUR, 0.18, 0.19, 0.8),
+    ...[-1, 1].flatMap((side) => [
+      beam(SHELL, FEMUR - 0.27, 0.066, 0.28, 0.8, 0.135, side * 0.103),
+      beam(FRAME, 0.48, 0.015, 0.052, 0.8, 0.29, side * 0.136),
+      tube(STEEL, 0.023, 0.8, 0.2, side * 0.055, 0.104),
+    ]),
+    beam(PAINT, 0.185, 0.297, 0.26, 0.97, 0.79),
+    beam(RUBBER, 0.028, 0.298, 0.264, 1, 0.82),
   ]),
   mergeGeometries([
-    joint(DARK, 0.095, 0.19),
-    box(DARK, METATARSUS, [0.085, 0.11], [0.055, 0.065]),
-    box(ACCENT, 0.15, [0.105, 0.125], [0.1, 0.115], { z: 0.2 }),
+    ...joint(0.166, 0.31),
+    beam(FRAME, TIBIA, 0.16, 0.18, 0.62),
+    beam(PAINT, 0.34, 0.24, 0.22, 0.87, 0.11),
+    beam(SHELL, 0.57, 0.204, 0.184, 0.73, 0.465),
+    tube(STEEL, 0.066, 0.22, 1.005),
+    ...[-1, 1].map((side) => tube(FRAME, 0.024, 0.68, 0.37, side * 0.09, 0.067)),
+    ...[0.2, 0.26, 0.32].map((at) => beam(RUBBER, 0.028, 0.24, 0.024, 1, at, 0, 0.1)),
   ]),
   mergeGeometries([
-    joint(STEEL, 0.06, 0.12),
-    paint(DARK, new CylinderGeometry(0.022, 0.05, TARSUS, 6).rotateX(Math.PI / 2).translate(0, 0, TARSUS / 2)),
-    paint(STEEL, new SphereGeometry(0.035, 7, 5).translate(0, 0, TARSUS - 0.02)),
+    ...joint(0.113, 0.216),
+    beam(FRAME, METATARSUS, 0.126, 0.152, 0.56),
+    beam(PAINT, 0.15, 0.145, 0.161, 0.94, 0.17),
+    tube(STEEL, 0.022, 0.53, 0.32, 0, 0.045),
+    tube(SHELL, 0.069, 0.093, 0.74),
+  ]),
+  mergeGeometries([
+    ...joint(0.076, 0.154),
+    tube(FRAME, 0.064, TARSUS - 0.07, 0, 0, 0, 0.036),
+    tube(STEEL, 0.051, 0.105, 0.322),
+    tube(RUBBER, 0.067, 0.066, TARSUS - 0.132),
+    tube(STEEL, 0.07, 0.066, TARSUS - 0.066, 0, 0, 0.043),
   ]),
 ];
 
 /** Pistons across the inner side of a joint: which segments they join and where, in the frames of the segments. */
 const PISTONS = [
-  { from: 1, at: new Vector3(0, -0.11, 0.42), to: 2, end: new Vector3(0, -0.09, 0.5), thick: 0.042 },
-  { from: 2, at: new Vector3(0, -0.075, 0.72), to: 3, end: new Vector3(0, -0.06, 0.36), thick: 0.03 },
+  { from: 1, at: new Vector3(0, -0.11, 0.42), to: 2, end: new Vector3(0, -0.09, 0.5), thick: 0.055 },
+  { from: 2, at: new Vector3(0, -0.075, 0.72), to: 3, end: new Vector3(0, -0.06, 0.36), thick: 0.041 },
 ];
-const SLEEVE = paint(DARK, new CylinderGeometry(1, 1, 1, 7).rotateX(Math.PI / 2).translate(0, 0, 0.5));
-const ROD = paint(STEEL, new CylinderGeometry(0.55, 0.55, 1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.5));
+const SLEEVE = mergeGeometries([tube(FRAME, 1, 1, 0), tube(SHELL, 1.1, 0.13, 0.8), tube(RUBBER, 1.05, 0.07, 0.93)]);
+const ROD = tube(STEEL, 0.59, 1, 0);
 
 const x = new Vector3();
 const y = new Vector3();
@@ -106,25 +113,30 @@ function lay(mesh: Mesh, from: Vector3, to: Vector3, hinge: Vector3): void {
   mesh.quaternion.setFromRotationMatrix(basis.makeBasis(x, y, z));
 }
 
-function paint(color: number, geometry: BufferGeometry): BufferGeometry {
-  const { r, g, b } = new Color(color);
-  const { count } = geometry.attributes.position;
-  return geometry.setAttribute('color', new Float32BufferAttribute(Array.from({ length: count }, () => [r, g, b]).flat(), 3));
+function tube(color: number, radius: number, length: number, z: number, x = 0, y = 0, tip = radius): BufferGeometry {
+  return coat(color, new CylinderGeometry(tip, radius, length, 10).rotateX(Math.PI / 2).translate(x, y, z + length / 2));
 }
 
-/** A box along z that changes its width and height from one end to the other. */
-function box(color: number, length: number, from: [number, number], to: [number, number], shift: { x?: number; z?: number } = {}): BufferGeometry {
-  const geometry = new BoxGeometry(1, 1, 1).translate(0, 0, 0.5);
+/** A tapered casting with a small machined bevel. */
+function beam(color: number, length: number, width: number, height: number, taper: number, z = 0, x = 0, y = 0): BufferGeometry {
+  const geometry = new RoundedBoxGeometry(width, height, length, 1, 0.014).translate(0, 0, length / 2);
   const { position } = geometry.attributes;
   for (let i = 0; i < position.count; i++) {
-    const [width, height] = position.getZ(i) < 0.5 ? from : to;
-    position.setXY(i, position.getX(i) * width, position.getY(i) * height);
+    const scale = 1 + (taper - 1) * position.getZ(i) / length;
+    position.setXY(i, position.getX(i) * scale, position.getY(i) * scale);
   }
-  geometry.scale(1, 1, length).translate(shift.x ?? 0, 0, shift.z ?? 0);
-  return paint(color, geometry);
+  geometry.computeVertexNormals();
+  return coat(color, geometry.translate(x, y, z));
 }
 
-/** A drum around the hinge. */
-function joint(color: number, radius: number, width: number): BufferGeometry {
-  return paint(color, new CylinderGeometry(radius, radius, width, 10).rotateZ(Math.PI / 2));
+/** Bearing, retaining rings and exposed hexagonal axle ends. */
+function joint(radius: number, width: number): BufferGeometry[] {
+  const axle = (color: number, r: number, length: number, sides = 14) =>
+    coat(color, new CylinderGeometry(r, r, length, sides).rotateZ(Math.PI / 2));
+  return [
+    axle(FRAME, radius, width),
+    axle(SHELL, radius * 0.8, width + 0.018),
+    axle(RUBBER, radius * 0.61, width + 0.027),
+    axle(STEEL, radius * 0.37, width + 0.044, 6),
+  ];
 }

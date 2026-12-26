@@ -137,12 +137,17 @@ export class Gait {
     this.fidget(dt, motion);
   }
 
+  /** Feet on the rim of a hole can support the hull even without a floor at its centre. */
+  spansGap(motion: Motion): boolean {
+    return this.balanced(this.legs.filter((leg) => leg.stand && leg.stand.hold > 0.3), motion);
+  }
+
   /** The remaining contacts must surround the hull or brace it against opposite walls. */
   private balanced(feet: Leg[], motion: Motion): boolean {
-    if (feet.length < 3) return false;
     for (const leg of feet) {
       if (feet.some((other) => leg.normal.dot(other.normal) < -0.6)) return true;
     }
+    if (feet.length < 3) return false;
     // The feet are ordered around the hull. A gap over half a turn leaves it outside.
     return feet.every((leg, i) => {
       a.subVectors(leg.foot, motion.position);

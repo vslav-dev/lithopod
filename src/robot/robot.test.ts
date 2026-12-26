@@ -349,3 +349,40 @@ test('turns and walks where the top of the screen points while the driver looks 
   expect(robot.forward.dot(way)).toBeGreaterThan(0.95);
   expect(robot.position.clone().sub(from).dot(way)).toBeGreaterThan(5);
 });
+
+test.each([0, 0.05, -0.05])('lands after jumping from a ridge with lateral input %f', (aside) => {
+  const w = world(1);
+  const north = w.formula.entrance!.clone().projectOnPlane(w.start).normalize();
+  // 4.80° N, 30.30° E, facing along the ridge.
+  const at = w.start.clone().applyAxisAngle(north, 30.3 * Math.PI / 180);
+  const ahead = north.clone().applyAxisAngle(at, 0.4);
+  at.applyAxisAngle(at.clone().cross(north), 4.8 * Math.PI / 180);
+  const rig = new Rig(w, at, ahead);
+  const { robot, look, top } = rig;
+  rig.run(2);
+  expect(robot.support).toBeGreaterThan(0.9);
+  let peak = 0;
+  const start = rig.height;
+  for (let i = 0; i < 150; i++) {
+    robot.step(DT, { look, top, ahead: 0, aside: i > 30 ? aside : 0, haste: 1, jump: i === 0, working: false });
+    peak = Math.max(peak, rig.height - start);
+    expect(robot.braced).toBe(false);
+  }
+  expect(peak).toBeGreaterThan(1.5);
+  expect(rig.clearance).toBeLessThan(3);
+  expect(robot.support).toBeGreaterThan(0.9);
+  expect(robot.legs.filter((leg) => leg.planted).length).toBeGreaterThanOrEqual(3);
+});
+
+test('feet around a narrow hole carry the hull on the rim', () => {
+  const w = new World(1);
+  const rig = rigAtStart(w);
+  rig.run(1);
+  const before = rig.height;
+  for (let depth = 1; depth <= 6; depth++) w.carve(w.start.clone().multiplyScalar(before - depth), 1.2);
+  rig.run(2);
+  expect(rig.clearance).toBeGreaterThan(4);
+  expect(rig.robot.braced).toBe(true);
+  expect(rig.robot.support).toBe(1);
+  expect(Math.abs(rig.height - before)).toBeLessThan(0.3);
+});
